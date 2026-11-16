@@ -8,6 +8,8 @@ export type ShedCall = {
   status: CallStatus
   /** The first few lines of what the model read back. */
   preview: string[]
+  /** The fuller output, when there is more than the preview shows (capped). */
+  full?: string
   /** Set when the call ran inside a subagent. */
   agentId?: string
   startedAt: number

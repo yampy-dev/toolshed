@@ -24,6 +24,22 @@ const visible = atom({ plugin: 'toolshed', key: 'visible' } as const, [] as stri
 const expanded = atom({ plugin: 'toolshed', key: 'expanded' } as const, [] as string[])
 
 const MAX_DIFF_LINES = 400
+const MAX_FULL_LINES = 300
+const MAX_FULL_CHARS = 20_000
+
+/** The output to unfold, or undefined when the preview already shows it all. */
+function fullOf(text: string, preview: string[]): string | undefined {
+  const lines = text.replace(/\s+$/, '').split(/\r?\n/)
+  const nonEmpty = lines.filter(l => l.trim() !== '').length
+  const isPreviewCut = preview.some(l => l.endsWith('…'))
+  if (nonEmpty <= preview.length && !isPreviewCut) return undefined
+
+  let out = lines.slice(0, MAX_FULL_LINES).join('\n')
+  if (out.length > MAX_FULL_CHARS) out = out.slice(0, MAX_FULL_CHARS)
+  const isCut = lines.length > MAX_FULL_LINES || out.length < lines.join('\n').length
+
+  return isCut ? `${out}\n… (cut; the model saw ${lines.length} lines)` : out
+}
 
 type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: number; lines: string[] }
 
@@ -210,10 +226,18 @@ export const register: Register = on => {
       .slice(0, PREVIEW_LINES)
       .map(line => (line.length > 300 ? `${line.slice(0, 299)}…` : line))
     const diff = ran.deny === undefined && !ran.isError ? diffOf(e.tool, ran.result) : undefined
+    const full = diff ? undefined : fullOf(text, preview)
     await update($, calls, list =>
       list.map(one =>
         one.id === call.id
-          ? { ...one, status, preview, ms: Date.now() - started, ...(diff ? { diff } : {}) }
+          ? {
+              ...one,
+              status,
+              preview,
+              ms: Date.now() - started,
+              ...(diff ? { diff } : {}),
+              ...(full ? { full } : {}),
+            }
           : one,
       ),
     )
@@ -265,16 +289,42 @@ export const register: Register = on => {
     const open = new Set(await read($, expanded))
     const toggle = (id: string) => () =>
       update($, expanded, ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))
+    // A press is the person's own input, so the transcript may move for it.
+    const jump = (id: string) => async () => {
+      const moved = await $.ui.scroll({ to: { requestId: id }, block: 'center' })
+      if ('deny' in moved && moved.deny) $.ui.toast(`Toolshed: can't jump there (${moved.deny})`)
+    }
+    const foldable = list.filter(c => c.diff || c.full).map(c => c.id)
+    const expandAll = () => update($, expanded, () => foldable)
+    const collapseAll = () => update($, expanded, () => [])
 
     if (list.length === 0) {
       return <Text dimColor>No tool calls yet. They'll land here.</Text>
     }
+
+    // At the bottom, where the pane follows the newest call.
+    const toolbar = (
+        <Box flexDirection="row">
+          <Text dimColor>{`${list.length} call${list.length === 1 ? '' : 's'}  `}</Text>
+          {foldable.length > 0 && (
+            <Button key="expand-all" plain dimColor onPress={expandAll}>
+              <Text>[expand all]</Text>
+            </Button>
+          )}
+          {open.size > 0 && (
+            <Button key="collapse-all" plain dimColor onPress={collapseAll}>
+              <Text> [collapse all]</Text>
+            </Button>
+          )}
+        </Box>
+    )
 
     return (
       <Box flexDirection="column">
         {list.map(call => {
           const isShown = shown.has(call.id)
           const isOpen = open.has(call.id)
+          const isFoldable = Boolean(call.diff || call.full)
           // One Text of nested Texts: a Button may hold text only.
           const header = (
             <Text>
@@ -284,28 +334,39 @@ export const register: Register = on => {
               {call.ms !== undefined && (
                 <Text dimColor> {call.ms < 1000 ? `${call.ms}ms` : `${(call.ms / 1000).toFixed(1)}s`}</Text>
               )}
-              {call.diff && <Text dimColor>{`  ${isOpen ? '▾' : '▸'} `}</Text>}
-              {call.diff && <Text color="green">{`+${call.diff.adds}`}</Text>}
+              {isFoldable && <Text dimColor>{`  ${isOpen ? '▾' : '▸'}`}</Text>}
+              {call.diff && <Text color="green">{` +${call.diff.adds}`}</Text>}
               {call.diff && <Text color="red">{` −${call.diff.dels}`}</Text>}
+              {call.full && !isOpen && <Text dimColor> more</Text>}
             </Text>
           )
 
           return (
             <Box key={`call-${call.id}`} flexDirection="column" marginBottom={1}>
-              {call.diff ? (
-                <Button key={`toggle-${call.id}`} plain onPress={toggle(call.id)}>
-                  {header}
+              <Box flexDirection="row">
+                {isFoldable ? (
+                  <Button key={`toggle-${call.id}`} plain onPress={toggle(call.id)}>
+                    {header}
+                  </Button>
+                ) : (
+                  header
+                )}
+                <Button key={`jump-${call.id}`} plain dimColor onPress={jump(call.id)}>
+                  <Text>  ↗</Text>
                 </Button>
-              ) : (
-                header
-              )}
+              </Box>
               {call.label !== '' && (
                 <Text wrap="truncate">
                   {'   '}
                   {call.label}
                 </Text>
               )}
-              {!(call.diff && isOpen) &&
+              {call.full && isOpen && (
+                <Box marginLeft={3}>
+                  <Code source={call.full} wrap="truncate-end" />
+                </Box>
+              )}
+              {!(isFoldable && isOpen) &&
                 call.preview.map(line => (
                   <Text dimColor wrap="truncate">
                     {'   '}
@@ -321,6 +382,7 @@ export const register: Register = on => {
             </Box>
           )
         })}
+        {toolbar}
       </Box>
     )
   })

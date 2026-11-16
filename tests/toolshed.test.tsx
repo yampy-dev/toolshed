@@ -80,6 +80,44 @@ test('an edit folds its diff behind a click', async ($, on) => {
   await ui.unmount()
 })
 
+const LONG = Array.from({ length: 12 }, (_, i) => `out line ${i + 1}`).join('\n')
+
+async function seedLongBash($: any, on: any) {
+  on('command.register', () => ({ value: { command: 'toolshed' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  const ids: string[] = []
+  on('tool.call', (_: unknown, e: { tool_use_id: string }) => {
+    ids.push(e.tool_use_id)
+    return { result: {}, text: LONG }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Bash', command: 'seq 12' })
+
+  return ids
+}
+
+test('long output folds; expand all and collapse all work', async ($, on) => {
+  await seedLongBash($, on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  expect(await ui.find({ type: 'Text', text: /out line 12/ })).toBeUndefined()
+  await ui.press({ key: 'expand-all' })
+  expect((await ui.find({ type: 'Code' }))?.text).toContain('out line 12')
+  await ui.press({ key: 'collapse-all' })
+  expect(await ui.find({ type: 'Code' })).toBeUndefined()
+  await ui.unmount()
+})
+
+// The kit can't stand in for scrolling the transcript itself, so this only
+// checks the jump button is drawn for the call; the scroll is checked live.
+test('each call gets a jump button', async ($, on) => {
+  const id = (await seedLongBash($, on))[0]!
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Button', key: `jump-${id}` })).toBeDefined()
+  await ui.unmount()
+})
+
 test('the empty pane says so', async $ => {
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text' }))?.text).toContain('No tool calls yet')
