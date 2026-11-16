@@ -90,6 +90,8 @@ function diffOf(tool: string, result: unknown): ShedCall['diff'] {
 const onScreen = new Map<string, number>() // id -> order it was reported in
 let isDirty = false
 let lastTop: string | undefined
+// `lastTop` when the pane was sent to its end; no tool-call id looks like it.
+const END = ':end'
 
 function noteOnScreen(ids: readonly (string | undefined)[], isShown: boolean) {
   for (const id of ids) {
@@ -198,8 +200,20 @@ export const register: Register = on => {
       const ids = [...onScreen.keys()]
       await update($, visible, () => ids)
 
-      // Bring the first on-screen call to the top of the pane.
-      const list = await read($, calls)
+      const list = (await read($, calls)).filter(c => c.agentId === undefined)
+      const newest = list[list.length - 1]?.id
+
+      // Chat showing the newest call: go to the pane's very end, so a tall
+      // expanded last call can be read to its bottom (and new calls follow).
+      if (newest && onScreen.has(newest)) {
+        if (lastTop !== END) {
+          lastTop = END
+          void $.ui.scroll({ in: PANE, to: 'end' })
+        }
+        return
+      }
+
+      // Otherwise bring the first on-screen call to the top of the pane.
       const top = list.find(c => onScreen.has(c.id))?.id
       if (top && top !== lastTop) {
         lastTop = top
