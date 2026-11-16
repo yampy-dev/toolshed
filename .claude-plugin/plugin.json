@@ -1,0 +1,6 @@
+{
+  "name": "toolshed",
+  "version": "0.1.0",
+  "description": "Moves tool calls out of the conversation into a side pane that scrolls along with the chat.",
+  "types": "./types/index.d.ts"
+}
