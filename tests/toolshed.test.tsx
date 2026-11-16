@@ -109,6 +109,26 @@ test('long output folds; expand all and collapse all work', async ($, on) => {
   await ui.unmount()
 })
 
+test('ask puts a readable reference at the cursor, and only when expanded', async ($, on) => {
+  const fills: { text: string; mode?: string }[] = []
+  on('prompt.fill', (_, e) => {
+    fills.push(e)
+    return { isFilled: true }
+  })
+  const id = (await seedLongBash($, on))[0]!
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+
+  expect(await ui.find({ type: 'Button', key: `ask-${id}` })).toBeUndefined()
+  await ui.press({ key: `toggle-${id}` })
+  await ui.press({ key: `ask-${id}` })
+
+  expect(fills).toHaveLength(1)
+  expect(fills[0]!.mode).toBe('insert')
+  expect(fills[0]!.text).toContain('About the Bash seq 12')
+  expect(fills[0]!.text).toContain(`call ${id}`)
+  await ui.unmount()
+})
+
 // The kit can't stand in for scrolling the transcript itself, so this only
 // checks the jump button is drawn for the call; the scroll is checked live.
 test('each call gets a jump button', async ($, on) => {

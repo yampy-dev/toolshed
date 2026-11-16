@@ -103,6 +103,21 @@ function noteOnScreen(ids: readonly (string | undefined)[], isShown: boolean) {
   }
 }
 
+/** What the 💬 ask button puts in the prompt box: readable first, id last. */
+export function askText(call: ShedCall): string {
+  const at = new Date(call.startedAt)
+  const hh = at.getHours()
+  const time = `${hh % 12 || 12}:${String(at.getMinutes()).padStart(2, '0')}${hh < 12 ? 'am' : 'pm'}`
+  const what = call.label ? `${call.tool} ${oneLine(call.label, 80)}` : call.tool
+  const facts = [
+    call.diff ? `+${call.diff.adds} −${call.diff.dels}` : undefined,
+    time,
+    `call ${call.id}`,
+  ].filter(Boolean)
+
+  return `About the ${what} (${facts.join(', ')}): `
+}
+
 function oneLine(s: unknown, max = 200): string {
   const text = typeof s === 'string' ? s : s === undefined ? '' : JSON.stringify(s)
   const flat = text.replace(/\s+/g, ' ').trim()
@@ -294,6 +309,17 @@ export const register: Register = on => {
       const moved = await $.ui.scroll({ to: { requestId: id }, block: 'center' })
       if ('deny' in moved && moved.deny) $.ui.toast(`Toolshed: can't jump there (${moved.deny})`)
     }
+    // Insert at the cursor, so a half-typed draft survives. Nothing is sent.
+    const ask = (call: ShedCall) => async () => {
+      const filled = await $.prompt.fill({ text: askText(call), mode: 'insert' })
+      if (!filled.isFilled) {
+        $.ui.toast(
+          filled.refusal === 'dialog'
+            ? 'Toolshed: close the open dialog first, then press ask again.'
+            : "Toolshed: couldn't reach the prompt box.",
+        )
+      }
+    }
     const foldable = list.filter(c => c.diff || c.full).map(c => c.id)
     const expandAll = () => update($, expanded, () => foldable)
     const collapseAll = () => update($, expanded, () => [])
@@ -377,6 +403,13 @@ export const register: Register = on => {
                 <Box flexDirection="column" marginLeft={3}>
                   <Code source={call.diff.text} format="diff" path={call.diff.path} />
                   {call.diff.isCut && <Text dimColor>… diff cut at {MAX_DIFF_LINES} lines</Text>}
+                </Box>
+              )}
+              {isFoldable && isOpen && (
+                <Box marginLeft={3}>
+                  <Button key={`ask-${call.id}`} plain onPress={ask(call)}>
+                    <Text color="cyan">[💬 ask about this]</Text>
+                  </Button>
                 </Box>
               )}
             </Box>
