@@ -18,10 +18,29 @@ export type ShedCall = {
   diff?: { path: string; text: string; adds: number; dels: number; isCut: boolean }
 }
 
+/** One Edit/Write of a file, for the Files tab. */
+export type FileTouch = { id: string; tool: string; at: number; adds: number; dels: number }
+
+/** A file this session changed (Files tab), kept apart from the capped call list. */
+export type FileRecord = {
+  path: string
+  lastAt: number
+  /** Newest last, capped. */
+  touches: FileTouch[]
+  /** The file before this session first touched it ('' for a file it
+   *  created); absent when unknown or too large to keep. */
+  original?: string
+  isNew?: boolean
+}
+
 declare module 'claude-code' {
   interface PluginState {
     toolshed: {
       calls: Shaped<ShedCall[]>
+      /** Keyed by the file's path as the tool reported it. */
+      files: Shaped<Record<string, FileRecord>>
+      /** Paths unfolded in the Files tab. */
+      filesOpen: string[]
       /** Tool-call ids whose transcript rows are on screen right now. */
       visible: string[]
       /** Tool-call ids whose details (the diff) are unfolded in the pane. */

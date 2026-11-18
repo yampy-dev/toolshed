@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { CallStatus, ShedCall } from '../types'
+import { FILES_PANE, recordTouch, registerFiles } from './files'
 
 // Toolshed: the conversation stays in the transcript, the tools go in the shed.
 //
@@ -193,6 +194,7 @@ export const register: Register = on => {
       description: 'Open the Toolshed pane (tool calls beside the chat)',
     })
     void $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
+    void $.ui.open({ id: FILES_PANE, title: 'Files', columns: 64 })
 
     $.clock.every(SYNC_MS, async () => {
       if (!isDirty) return
@@ -225,10 +227,13 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'toolshed' }, async $ => {
+    await $.ui.open({ id: FILES_PANE, title: 'Files', columns: 64 })
     await $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
 
-    return { text: 'Toolshed open.' }
+    return { text: 'Toolshed open (and its Files tab).' }
   })
+
+  registerFiles(on)
 
   // Record every call, before and after it runs.
   on('tool.call', async ($, e, next) => {
@@ -270,6 +275,7 @@ export const register: Register = on => {
           : one,
       ),
     )
+    if (diff) await recordTouch($, call, ran.result, diff)
 
     return ran
   })

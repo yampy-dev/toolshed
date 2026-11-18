@@ -1,0 +1,84 @@
+import { expect, test } from 'claude-code/testing'
+
+import { when } from '../hooks/files'
+
+const FILES = {
+  plugin: 'toolshed',
+  component: 'Pane',
+  requestId: 'toolshed-files',
+  props: {
+    title: 'Files',
+    isFocused: false,
+    bodyColumns: 64,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 40 },
+    view: {},
+  },
+} as const
+
+const ORIGINAL = 'one\ntwo\nthree\nfour\n'
+const NOW = 'one\nTWO\nthree\nfour\nfive\n'
+
+function engine(on: any, results: unknown[]) {
+  on('command.register', () => ({ value: { command: 'toolshed' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('clock.every', () => ({ value: {} }))
+  on('tool.call', () => ({ result: results.shift(), text: 'ok' }))
+  on('fs.read', (_: unknown, e: unknown) =>
+    JSON.stringify(e).includes('a.ts') ? { value: NOW } : { value: 'new file\n' },
+  )
+}
+
+const patch = (lines: string[], oldStart = 1, newStart = 1) => [
+  { oldStart, oldLines: lines.filter(l => !l.startsWith('+')).length, newStart, newLines: lines.filter(l => !l.startsWith('-')).length, lines },
+]
+
+test('files: newest first, combined diff vs. how the session found it, touches with jumps', async ($, on) => {
+  const results = [
+    // Edit 1 on a.ts: two → TWO. The tool reports the file before this edit.
+    { filePath: '/repo/a.ts', originalFile: ORIGINAL, structuredPatch: patch([' one', '-two', '+TWO', ' three']) },
+    // Write creating b.ts.
+    { type: 'create', filePath: '/repo/b.ts', content: 'new file\n', structuredPatch: [], originalFile: null },
+    // Edit 2 on a.ts: adds five. Its originalFile is the edited version; the
+    // tab must keep the first one.
+    { filePath: '/repo/a.ts', originalFile: 'one\nTWO\nthree\nfour\n', structuredPatch: patch([' four', '+five'], 4, 4) },
+  ]
+  engine(on, results)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'two', new_string: 'TWO' })
+  await $.tool.call({ tool: 'Write', file_path: '/repo/b.ts', content: 'new file\n' })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'four', new_string: 'four\nfive' })
+
+  const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /2 files changed/ }))).toBeDefined()
+  // a.ts was touched last, so it's listed first: 2 edits, +2 −1 in all.
+  const first = await ui.find({ type: 'Text', text: /edits/ })
+  expect(first?.text).toContain('/repo/a.ts')
+  expect(first?.text).toContain('2 edits')
+  expect(first?.text).toContain('+2 −1')
+
+  await ui.press({ key: 'ftoggle-/repo/a.ts' })
+  const combined = await ui.find({ type: 'Code' })
+  expect(combined?.text).toContain('-two')
+  expect(combined?.text).toContain('+TWO')
+  expect(combined?.text).toContain('+five')
+  expect(await ui.find({ type: 'Text', text: /net \+2 −1/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /Touches, newest first/ })).toBeDefined()
+  // Both touches listed, each with its own ↗.
+  expect((await ui.find({ type: 'Text', text: /\+1 −0/ }))).toBeDefined()
+  await ui.unmount()
+})
+
+test('files: empty state', async $ => {
+  const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text' }))?.text).toContain('No files changed yet')
+  await ui.unmount()
+})
+
+test('files: last-touched is a fixed timestamp, with the date when not today', () => {
+  const now = new Date(2026, 10, 18, 15, 0).getTime()
+  expect(when(new Date(2026, 10, 18, 12, 41).getTime(), now)).toBe('12:41pm')
+  expect(when(new Date(2026, 10, 18, 0, 5).getTime(), now)).toBe('12:05am')
+  expect(when(new Date(2026, 10, 16, 15, 2).getTime(), now)).toBe('Nov 16, 3:02pm')
+})
