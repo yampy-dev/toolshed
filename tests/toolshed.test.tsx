@@ -143,3 +143,35 @@ test('the empty pane says so', async $ => {
   expect((await ui.find({ type: 'Text' }))?.text).toContain('No tool calls yet')
   await ui.unmount()
 })
+
+const RESULT = {
+  plugin: 'toolshed',
+  component: 'ToolResult',
+  requestId: 'r1',
+  props: {
+    tool_use_id: 'r1',
+    tool: 'Edit',
+    output: { filePath: '/a.txt' },
+    isErrored: false,
+    isExpanded: false,
+  },
+} as const
+
+test('a result block (diffs, output) is hidden from the chat, errors are not', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine result</Text>
+  })
+
+  const hidden = await $.ui.mount({ ...RESULT, surface: 'terminal' })
+  expect(await hidden.find({ type: 'Text', text: /engine result/ })).toBeUndefined()
+  await hidden.unmount()
+
+  const errored = await $.ui.mount({ ...RESULT, props: { ...RESULT.props, isErrored: true }, surface: 'terminal' })
+  expect(await errored.find({ type: 'Text', text: /engine result/ })).toBeDefined()
+  await errored.unmount()
+
+  const expanded = await $.ui.mount({ ...RESULT, props: { ...RESULT.props, isExpanded: true }, surface: 'terminal' })
+  expect(await expanded.find({ type: 'Text', text: /engine result/ })).toBeDefined()
+  await expanded.unmount()
+})
