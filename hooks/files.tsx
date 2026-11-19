@@ -192,9 +192,23 @@ export function registerFiles(on: On): void {
       )
     }
 
+    // The brag: lines written this session (every + and − across all edits,
+    // so rewriting the same lines counts again). Cheap by design; each file's
+    // combined diff has the net when the honest number is wanted.
+    const totalAdds = list.reduce((n, f) => n + f.touches.reduce((m, t) => m + t.adds, 0), 0)
+    const totalDels = list.reduce((n, f) => n + f.touches.reduce((m, t) => m + t.dels, 0), 0)
+    const created = list.filter(f => f.isNew).length
+
     return (
       <Box flexDirection="column">
-        <Text dimColor>{`${list.length} file${list.length === 1 ? '' : 's'} changed this session · newest first`}</Text>
+        <Text>
+          <Text bold>{`${list.length} file${list.length === 1 ? '' : 's'} changed`}</Text>
+          <Text dimColor>{' · '}</Text>
+          <Text color="green">{`+${totalAdds}`}</Text>
+          <Text color="red">{` −${totalDels}`}</Text>
+          {created > 0 && <Text dimColor>{` · ${created} created`}</Text>}
+        </Text>
+        <Text dimColor>{'this session · newest first'}</Text>
         <Text> </Text>
         {rows}
       </Box>

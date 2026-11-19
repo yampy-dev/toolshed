@@ -51,7 +51,8 @@ test('files: newest first, combined diff vs. how the session found it, touches w
   await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'four', new_string: 'four\nfive' })
 
   const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /2 files changed/ }))).toBeDefined()
+  // The brag: 2 files, +3 −1 written across all edits (a.ts +2 −1, b.ts +1), 1 created.
+  expect((await ui.find({ type: 'Text', text: /2 files changed/ }))?.text).toBe('2 files changed · +3 −1 · 1 created')
   // a.ts was touched last, so it's listed first: 2 edits, +2 −1 in all.
   const first = await ui.find({ type: 'Text', text: /edits/ })
   expect(first?.text).toContain('/repo/a.ts')
