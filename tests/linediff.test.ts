@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { diffLines, toLines, unified, type Op } from '../hooks/linediff'
+import { diffLines, MAX_MIDDLE_LINES, toLines, unified, type Op } from '../hooks/linediff'
 
 /** Apply an edit script: the old side and the new side it describes. */
 function sides(ops: Op[]): { a: string[]; b: string[] } {
@@ -32,9 +32,28 @@ describe('diffLines', () => {
   })
 
   test('gives up on a huge change rather than using huge memory', () => {
-    const a = Array.from({ length: 4000 }, (_, i) => `a${i}`)
-    const b = Array.from({ length: 4000 }, (_, i) => `b${i}`)
+    const half = MAX_MIDDLE_LINES / 2
+    const a = Array.from({ length: half + 1 }, (_, i) => `a${i}`)
+    const b = Array.from({ length: half }, (_, i) => `b${i}`)
     expect(diffLines(a, b)).toBeUndefined()
+  })
+
+  test('a full rewrite right at the cap still diffs, every line changed', () => {
+    const half = MAX_MIDDLE_LINES / 2
+    const a = Array.from({ length: half }, (_, i) => `a${i}`)
+    const b = Array.from({ length: half }, (_, i) => `b${i}`)
+    const ops = diffLines(a, b)!
+    expect(sides(ops)).toEqual({ a, b })
+    expect(ops.filter(op => op.kind === ' ')).toHaveLength(0)
+  })
+
+  test('the shared head and tail stay out of the search but in the script', () => {
+    const shared = Array.from({ length: 5000 }, (_, i) => `s${i}`)
+    const a = [...shared, 'old', ...shared]
+    const b = [...shared, 'new', ...shared]
+    const ops = diffLines(a, b)!
+    expect(sides(ops)).toEqual({ a, b })
+    expect(ops.filter(op => op.kind !== ' ')).toHaveLength(2)
   })
 })
 

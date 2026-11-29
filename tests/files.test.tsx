@@ -19,15 +19,15 @@ const FILES = {
 const ORIGINAL = 'one\ntwo\nthree\nfour\n'
 const NOW = 'one\nTWO\nthree\nfour\nfive\n'
 
-function engine(on: any, results: unknown[]) {
+const defaultDisk = (e: unknown) => (JSON.stringify(e).includes('a.ts') ? NOW : 'new file\n')
+
+function engine(on: any, results: unknown[], disk: (e: unknown) => string = defaultDisk) {
   on('command.register', () => ({ value: { command: 'toolshed' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('clock.every', () => ({ value: {} }))
   on('tool.call', () => ({ result: results.shift(), text: 'ok' }))
-  on('fs.read', (_: unknown, e: unknown) =>
-    JSON.stringify(e).includes('a.ts') ? { value: NOW } : { value: 'new file\n' },
-  )
+  on('fs.read', (_: unknown, e: unknown) => ({ value: disk(e) }))
 }
 
 const patch = (lines: string[], oldStart = 1, newStart = 1) => [
@@ -68,6 +68,28 @@ test('files: newest first, combined diff vs. how the session found it, touches w
   expect(await ui.find({ type: 'Text', text: /Touches, newest first/ })).toBeDefined()
   // Both touches listed, each with its own ↗.
   expect((await ui.find({ type: 'Text', text: /\+1 −0/ }))).toBeDefined()
+  await ui.unmount()
+})
+
+test('files: the combined diff follows the file when it changes on disk', async ($, on) => {
+  let disk = 'one\nTWO\n'
+  const results = [{ filePath: '/repo/c.ts', originalFile: 'one\ntwo\n', structuredPatch: patch([' one', '-two', '+TWO']) }]
+  engine(on, results, () => disk)
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/c.ts', old_string: 'two', new_string: 'TWO' })
+
+  const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
+  await ui.press({ key: 'ftoggle-/repo/c.ts' })
+  expect((await ui.find({ type: 'Code' }))?.text).toContain('+TWO')
+
+  // Someone edits the file outside the session; the next draw must not reuse the old diff.
+  disk = 'one\nZWEI\n'
+  await ui.press({ key: 'ftoggle-/repo/c.ts' })
+  await ui.press({ key: 'ftoggle-/repo/c.ts' })
+  const text = (await ui.find({ type: 'Code' }))?.text
+  expect(text).toContain('+ZWEI')
+  expect(text).not.toContain('+TWO')
   await ui.unmount()
 })
 

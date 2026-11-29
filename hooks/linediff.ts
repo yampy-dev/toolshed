@@ -6,8 +6,9 @@
 export type Op = { kind: ' ' | '-' | '+'; line: string }
 
 /** Past this many differing lines (after trimming the shared head and tail),
- *  the diff is skipped: its memory grows with the size of the change. */
-const MAX_MIDDLE_LINES = 6_000
+ *  the diff is skipped: its memory grows with the square of the change
+ *  (about 16MB at this cap, when every line differs). */
+export const MAX_MIDDLE_LINES = 2_000
 
 /** The edit script turning `a` into `b`, or undefined when too big to diff. */
 export function diffLines(a: readonly string[], b: readonly string[]): Op[] | undefined {
@@ -43,7 +44,9 @@ function myers(a: readonly string[], b: readonly string[]): Op[] {
   const trace: Int32Array[] = []
 
   for (let d = 0; d <= max; d++) {
-    trace.push(v.slice())
+    // Keep only diagonals -d..d: all that round d reached, and all the
+    // backtrack reads from it. Index k of the trace is at k + d.
+    trace.push(v.slice(off - d, off + d + 1))
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[k - 1 + off]! < v[k + 1 + off]!) ? v[k + 1 + off]! : v[k - 1 + off]! + 1
       let y = x - k
@@ -52,22 +55,23 @@ function myers(a: readonly string[], b: readonly string[]): Op[] {
         y++
       }
       v[k + off] = x
-      if (x >= n && y >= m) return backtrack(trace, a, b, off)
+      if (x >= n && y >= m) return backtrack(trace, a, b)
     }
   }
 
   return [] // unreachable: d = n + m always reaches the end
 }
 
-function backtrack(trace: Int32Array[], a: readonly string[], b: readonly string[], off: number): Op[] {
+/** Walk the trace back from the end. `trace[d]` holds diagonals -d..d at k + d. */
+function backtrack(trace: Int32Array[], a: readonly string[], b: readonly string[]): Op[] {
   const ops: Op[] = []
   let x = a.length
   let y = b.length
   for (let d = trace.length - 1; d >= 0; d--) {
     const v = trace[d]!
     const k = x - y
-    const prevK = k === -d || (k !== d && v[k - 1 + off]! < v[k + 1 + off]!) ? k + 1 : k - 1
-    const prevX = d === 0 ? 0 : v[prevK + off]!
+    const prevK = k === -d || (k !== d && v[k - 1 + d]! < v[k + 1 + d]!) ? k + 1 : k - 1
+    const prevX = d === 0 ? 0 : v[prevK + d]!
     const prevY = d === 0 ? 0 : prevX - prevK
     while (x > prevX && y > prevY) {
       ops.push({ kind: ' ', line: a[x - 1]! })

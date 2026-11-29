@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
 import type { CallStatus, ShedCall } from '../types'
+import { clock, cutAtHunk, jumpTo, shortPath } from './common'
 import { FILES_PANE, recordTouch, registerFiles } from './files'
 
 // Toolshed: the conversation stays in the transcript, the tools go in the shed.
@@ -74,16 +75,9 @@ function diffOf(tool: string, result: unknown): ShedCall['diff'] {
       out.push(line)
     }
   }
-  // Cut at a hunk boundary so what's drawn still parses as a diff.
-  let isCut = false
-  if (out.length > MAX_DIFF_LINES) {
-    isCut = true
-    let end = MAX_DIFF_LINES
-    while (end > 1 && !out[end]?.startsWith('@@')) end--
-    out.length = end > 1 ? end : MAX_DIFF_LINES
-  }
+  const { lines, isCut } = cutAtHunk(out, MAX_DIFF_LINES)
 
-  return { path, text: out.join('\n'), adds, dels, isCut }
+  return { path, text: lines.join('\n'), adds, dels, isCut }
 }
 
 // Written by render hooks, read by the clock tick. A reload starting it empty
@@ -108,9 +102,7 @@ function noteOnScreen(ids: readonly (string | undefined)[], isShown: boolean) {
 
 /** What the 💬 ask button puts in the prompt box: readable first, id last. */
 export function askText(call: ShedCall): string {
-  const at = new Date(call.startedAt)
-  const hh = at.getHours()
-  const time = `${hh % 12 || 12}:${String(at.getMinutes()).padStart(2, '0')}${hh < 12 ? 'am' : 'pm'}`
+  const time = clock(call.startedAt)
   const what = call.label ? `${call.tool} ${oneLine(call.label, 80)}` : call.tool
   const facts = [
     call.diff ? `+${call.diff.adds} −${call.diff.dels}` : undefined,
@@ -126,13 +118,6 @@ function oneLine(s: unknown, max = 200): string {
   const flat = text.replace(/\s+/g, ' ').trim()
 
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
-}
-
-function shortPath(p: unknown): string {
-  if (typeof p !== 'string') return ''
-  const parts = p.split(/[\\/]/).filter(Boolean)
-
-  return parts.length <= 3 ? p : `…/${parts.slice(-3).join('/')}`
 }
 
 /** A one-line summary of a call's input, per tool. */
@@ -337,10 +322,7 @@ export const register: Register = on => {
     const toggle = (id: string) => () =>
       update($, expanded, ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))
     // A press is the person's own input, so the transcript may move for it.
-    const jump = (id: string) => async () => {
-      const moved = await $.ui.scroll({ to: { requestId: id }, block: 'center' })
-      if ('deny' in moved && moved.deny) $.ui.toast(`Toolshed: can't jump there (${moved.deny})`)
-    }
+    const jump = (id: string) => jumpTo($, id)
     // Insert at the cursor, so a half-typed draft survives. Nothing is sent.
     const ask = (call: ShedCall) => async () => {
       const filled = await $.prompt.fill({ text: askText(call), mode: 'insert' })
@@ -362,19 +344,19 @@ export const register: Register = on => {
 
     // At the bottom, where the pane follows the newest call.
     const toolbar = (
-        <Box flexDirection="row">
-          <Text dimColor>{`${list.length} call${list.length === 1 ? '' : 's'}  `}</Text>
-          {foldable.length > 0 && (
-            <Button key="expand-all" plain dimColor onPress={expandAll}>
-              <Text>[expand all]</Text>
-            </Button>
-          )}
-          {open.size > 0 && (
-            <Button key="collapse-all" plain dimColor onPress={collapseAll}>
-              <Text> [collapse all]</Text>
-            </Button>
-          )}
-        </Box>
+      <Box flexDirection="row">
+        <Text dimColor>{`${list.length} call${list.length === 1 ? '' : 's'}  `}</Text>
+        {foldable.length > 0 && (
+          <Button key="expand-all" plain dimColor onPress={expandAll}>
+            <Text>[expand all]</Text>
+          </Button>
+        )}
+        {open.size > 0 && (
+          <Button key="collapse-all" plain dimColor onPress={collapseAll}>
+            <Text> [collapse all]</Text>
+          </Button>
+        )}
+      </Box>
     )
 
     return (
@@ -425,8 +407,8 @@ export const register: Register = on => {
                 </Box>
               )}
               {!(isFoldable && isOpen) &&
-                call.preview.map(line => (
-                  <Text dimColor wrap="truncate">
+                call.preview.map((line, i) => (
+                  <Text key={`preview-${call.id}-${i}`} dimColor wrap="truncate">
                     {'   '}
                     {line}
                   </Text>
