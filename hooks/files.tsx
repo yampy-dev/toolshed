@@ -9,6 +9,9 @@ import { diffLines, toLines, unified } from './linediff'
 // (so long-lived sessions don't bury what matters). Each unfolds to a combined
 // diff (the file before this session first touched it vs. now on disk) and its
 // touches, each with ↗ to jump to that moment in the chat.
+//
+// calls.ts imports recordTouch from here, so this file must not import
+// calls.ts: that would be an import cycle.
 
 export const FILES_PANE = 'toolshed-files'
 const MAX_TOUCHES = 50
@@ -87,27 +90,38 @@ function buildCombined(original: string, now: string): Combined {
 }
 
 /**
- * Combined diffs, rebuilt only when a file's text changes. The pane redraws
- * often (every scroll tick that changes state), and a diff of a big rewrite
- * takes a noticeable moment, so redraws reuse the last one.
+ * Combined diffs by path, rebuilt only when a file's text changes. The tab
+ * redraws on its own state changes, tab switches and resizes, and a diff of a
+ * big rewrite takes a noticeable moment, so redraws reuse the last one.
  *
  * Lives in the module, not in `$.state`: it's derived and cheap to lose (a
- * reload starts it empty and the next draw refills it).
+ * reload starts it empty and the next draw refills it). Each entry holds two
+ * copies of a file, so folded files are dropped past MAX_CACHED. Unfolded
+ * ones always stay: the draw in progress needs them all.
  */
-class CombinedCache {
-  private readonly byPath = new Map<string, { original: string; now: string; result: Combined }>()
+const MAX_CACHED = 8
+const combinedCache = new Map<string, { original: string; now: string; result: Combined }>()
 
-  get(path: string, original: string, now: string): Combined {
-    const hit = this.byPath.get(path)
-    if (hit && hit.original === original && hit.now === now) return hit.result
-    const result = buildCombined(original, now)
-    this.byPath.set(path, { original, now, result })
+function cachedCombined(path: string, original: string, now: string): Combined {
+  const hit = combinedCache.get(path)
+  const result =
+    hit && hit.original === original && hit.now === now ? hit.result : buildCombined(original, now)
 
-    return result
-  }
+  // A Map keeps insertion order: re-inserting marks this path most recent,
+  // so iteration goes from least to most recently used.
+  combinedCache.delete(path)
+  combinedCache.set(path, { original, now, result })
+
+  return result
 }
 
-const combinedCache = new CombinedCache()
+/** Drop folded files' diffs, least recently used first, down to MAX_CACHED. */
+function evictFolded(open: ReadonlySet<string>): void {
+  for (const path of combinedCache.keys()) {
+    if (combinedCache.size <= MAX_CACHED) return
+    if (!open.has(path)) combinedCache.delete(path)
+  }
+}
 
 /** The file before this session first touched it, vs. the file on disk now. */
 async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
@@ -121,7 +135,7 @@ async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
     return { kind: 'note', text: 'The file is gone from disk now.' }
   }
 
-  return combinedCache.get(f.path, f.original, now)
+  return cachedCombined(f.path, f.original, now)
 }
 
 export function registerFiles(on: On): void {
@@ -130,6 +144,7 @@ export function registerFiles(on: On): void {
     const [all, open] = await Promise.all([read($, files), read($, filesOpen)])
     const list = Object.values(all).sort((a, b) => b.lastAt - a.lastAt)
     const isOpen = new Set(open)
+    evictFolded(isOpen)
     const now = Date.now()
 
     const toggle = (path: string) => () =>

@@ -1,0 +1,141 @@
+import { atom, read, update } from 'claude-code'
+import type { On } from 'claude-code'
+
+import type { ShedCall } from '../types'
+import { MAX_DIFF_LINES, readCalls } from './calls'
+import { jumpTo } from './common'
+import { askText, STATUS_COLOR, STATUS_MARK } from './labels'
+import { readVisible } from './sync'
+
+// The Toolshed pane: every call in full, beside the chat. Each one folds open
+// to its diff or longer output, jumps (↗) to its place in the chat, and can
+// be asked about (💬). Calls on screen in the chat are marked with ▌.
+
+export const PANE = 'toolshed'
+
+/** Tool-call ids whose details are unfolded in the pane. */
+const expanded = atom({ plugin: 'toolshed', key: 'expanded' } as const, [] as string[])
+
+export function registerPane(on: On): void {
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button, Code } = $.ui.resolve(e)
+    const agentId = e.props.view.agentId
+    const list = (await readCalls($)).filter(c => c.agentId === agentId)
+    const shown = await readVisible($)
+    const open = new Set(await read($, expanded))
+
+    const toggle = (id: string) => () =>
+      update($, expanded, ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))
+    // A press is the person's own input, so the transcript may move for it.
+    const jump = (id: string) => jumpTo($, id)
+    // Insert at the cursor, so a half-typed draft survives. Nothing is sent.
+    const ask = (call: ShedCall) => async () => {
+      const filled = await $.prompt.fill({ text: askText(call), mode: 'insert' })
+      if (!filled.isFilled) {
+        $.ui.toast(
+          filled.refusal === 'dialog'
+            ? 'Toolshed: close the open dialog first, then press ask again.'
+            : "Toolshed: couldn't reach the prompt box.",
+        )
+      }
+    }
+    const foldable = list.filter(c => c.diff || c.full).map(c => c.id)
+    const expandAll = () => update($, expanded, () => foldable)
+    const collapseAll = () => update($, expanded, () => [])
+
+    if (list.length === 0) {
+      return <Text dimColor>No tool calls yet. They'll land here.</Text>
+    }
+
+    // At the bottom, where the pane follows the newest call.
+    const toolbar = (
+      <Box flexDirection="row">
+        <Text dimColor>{`${list.length} call${list.length === 1 ? '' : 's'}  `}</Text>
+        {foldable.length > 0 && (
+          <Button key="expand-all" plain dimColor onPress={expandAll}>
+            <Text>[expand all]</Text>
+          </Button>
+        )}
+        {open.size > 0 && (
+          <Button key="collapse-all" plain dimColor onPress={collapseAll}>
+            <Text> [collapse all]</Text>
+          </Button>
+        )}
+      </Box>
+    )
+
+    return (
+      <Box flexDirection="column">
+        {list.map(call => {
+          const isShown = shown.has(call.id)
+          const isOpen = open.has(call.id)
+          const isFoldable = Boolean(call.diff || call.full)
+          // One Text of nested Texts: a Button may hold text only.
+          const header = (
+            <Text>
+              <Text color={isShown ? 'cyan' : undefined}>{isShown ? '▌' : ' '}</Text>
+              <Text color={STATUS_COLOR[call.status]}>{STATUS_MARK[call.status]} </Text>
+              <Text bold={isShown}>{call.tool}</Text>
+              {call.ms !== undefined && (
+                <Text dimColor> {call.ms < 1000 ? `${call.ms}ms` : `${(call.ms / 1000).toFixed(1)}s`}</Text>
+              )}
+              {isFoldable && <Text dimColor>{`  ${isOpen ? '▾' : '▸'}`}</Text>}
+              {call.diff && <Text color="green">{` +${call.diff.adds}`}</Text>}
+              {call.diff && <Text color="red">{` −${call.diff.dels}`}</Text>}
+              {call.full && !isOpen && <Text dimColor> more</Text>}
+            </Text>
+          )
+
+          return (
+            <Box key={`call-${call.id}`} flexDirection="column" marginBottom={1}>
+              <Box flexDirection="row">
+                {isFoldable ? (
+                  <Button key={`toggle-${call.id}`} plain onPress={toggle(call.id)}>
+                    {header}
+                  </Button>
+                ) : (
+                  header
+                )}
+                <Button key={`jump-${call.id}`} plain dimColor onPress={jump(call.id)}>
+                  <Text>  ↗</Text>
+                </Button>
+              </Box>
+              {call.label !== '' && (
+                <Text wrap="truncate">
+                  {'   '}
+                  {call.label}
+                </Text>
+              )}
+              {call.full && isOpen && (
+                <Box marginLeft={3}>
+                  <Code source={call.full} wrap="truncate-end" />
+                </Box>
+              )}
+              {!(isFoldable && isOpen) &&
+                call.preview.map((line, i) => (
+                  <Text key={`preview-${call.id}-${i}`} dimColor wrap="truncate">
+                    {'   '}
+                    {line}
+                  </Text>
+                ))}
+              {call.diff && isOpen && (
+                <Box flexDirection="column" marginLeft={3}>
+                  <Code source={call.diff.text} format="diff" path={call.diff.path} />
+                  {call.diff.isCut && <Text dimColor>… diff cut at {MAX_DIFF_LINES} lines</Text>}
+                </Box>
+              )}
+              {isFoldable && isOpen && (
+                <Box marginLeft={3}>
+                  <Button key={`ask-${call.id}`} plain onPress={ask(call)}>
+                    <Text color="cyan">[💬 ask about this]</Text>
+                  </Button>
+                </Box>
+              )}
+            </Box>
+          )
+        })}
+        {toolbar}
+      </Box>
+    )
+  })
+}
