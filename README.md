@@ -9,14 +9,14 @@ A Claude Code mod that moves tool calls out of the chat and into a side pane tha
 - **A quieter chat.** Each tool call in the transcript shrinks to one line: a status mark, the tool, and what it ran on. Diffs and long output move to the pane. Errors stay in the chat, since they usually change what happens next. `ctrl+o` still shows everything.
 - **Every call in full, beside the chat.** The Toolshed pane lists each call with its status, timing and a short preview. Click one to unfold its diff or full output. `[expand all]` and `[collapse all]` work on the whole list.
 - **Scrolls with you.** As you scroll the chat, the pane follows, and the calls on screen in the chat are marked `▌` in the pane.
-- **Jump and ask.** `↗` jumps the chat to that call. `[💬 ask about this]` puts a reference to the call in your prompt box at the cursor, so you can ask Claude about it without copying anything. Nothing is sent until you send it.
+- **Jump and ask.** `↗` jumps the chat to that call. On an unfolded call, `[💬 ask about this]` puts a reference to it in your prompt box at the cursor, so you can ask Claude about it without copying anything. Nothing is sent until you send it.
 - **A Files tab.** Every file the session changed, most recently touched first. Each one unfolds to a combined diff (the file as the session found it vs. the file now) and a list of its edits, each with `↗` back to that moment in the chat.
 
 Tool calls are quoted as they ran, shortened with a visible `…` when they're long, never reworded.
 
 ## Install
 
-Toolshed is a mod: a Claude Code plugin with a hooks module. You need a Claude Code version that supports mods.
+Toolshed is a mod: a Claude Code plugin with a hooks module. Mods are an early-access Claude Code feature, and their API may change without notice.
 
 1. Clone the repository:
    ```sh
@@ -26,13 +26,13 @@ Toolshed is a mod: a Claude Code plugin with a hooks module. You need a Claude C
    ```sh
    claude --plugin-dir /path/to/toolshed
    ```
-   or for every session, by setting `CLAUDE_CODE_PLUGIN_DIRS` to the folder (it takes a list).
+   or for every session, by setting `CLAUDE_CODE_PLUGIN_DIRS` to the folder, in your environment or in the `env` block of your user `settings.json`. Separate several folders with `;` on Windows, `:` on macOS and Linux. It takes effect at the next session start.
 
-Loaded from a folder this way, the mod reloads by itself when its files change.
+In an interactive session, a mod loaded from a folder reloads by itself when its files change.
 
 ## Usage
 
-The Toolshed pane and its Files tab open when a session starts. If you close them, `/toolshed` opens both again. In the terminal they're tabs in the side dock: click a tab, or switch with `ctrl+x tab`.
+The Toolshed pane and its Files tab open on their own when a session starts in a wide terminal (about 144 columns, or 110 once you've had them open). In Claude Code's fullscreen layout (`"tui": "fullscreen"`) they dock beside the chat; otherwise they're drawn above the prompt. `/toolshed` opens both at any width. Switch tabs with a click, or Tab onto one and press Enter.
 
 ## How it's built
 
@@ -47,7 +47,7 @@ The Toolshed pane and its Files tab open when a session starts. If you close the
 | `hooks/linediff.ts` | A small Myers line diff for the Files tab's combined diffs |
 | `hooks/labels.ts`, `hooks/common.ts` | Shared labels and helpers |
 
-State the panes draw from is kept in the session, so a reload keeps your history. Tests run with `claude plugin test .`.
+What the panes draw from is kept in the session's state, so the list survives a reload of the mod. Each session has its own. Tests run with `claude plugin test .`.
 
 ## Known limits
 
