@@ -9,8 +9,8 @@ import { summarize } from './labels'
 // The call record: every tool call, before and after it runs.
 //
 // This module owns `calls`: it's the one writer, and others read through
-// `readCalls`. (The engine requires that too: `read` and `update` only take an
-// atom made in the same file.) It's also the translation layer: a tool's raw result
+// `readCalls`. (The loader also refuses, observed, `read` or `update` on an
+// atom made in another file.) It's also the translation layer: a tool's raw result
 // (whatever shape that tool returns) becomes a ShedCall here, with a preview,
 // folded output or a diff, so nothing downstream reads a tool's own shapes.
 

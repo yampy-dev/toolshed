@@ -8,8 +8,8 @@ import { readCalls } from './calls'
 // Split in two on purpose:
 // - `ScrollSync` holds the state and makes the decisions. It never touches
 //   `$`, so it can be tested on its own.
-// - `publishScroll` acts on those decisions through `$`. (The engine also
-//   requires this: `$` may be passed to a function, but not to a method.)
+// - `publishScroll` acts on those decisions through `$`. (The loader also
+//   refuses `$` passed to a method, observed, while a function is fine.)
 
 /** Tool-call ids whose transcript rows are on screen, as last published. */
 const visible = atom({ plugin: 'toolshed', key: 'visible' } as const, [] as string[])

@@ -19,7 +19,8 @@ import { registerTranscript } from './transcript'
 //
 // Keep this the only module in hooks/hooks.json, with the rest imported, so
 // the whole mod reloads together. Static imports only: the loader refuses
-// `import()`.
+// `import()`. The loader also refuses (observed, not in the docs) `$` passed
+// to a method, and `read`/`update` on an atom made in another file.
 
 const SYNC_MS = 250
 
@@ -34,7 +35,8 @@ export const register: Register = on => {
     })
     void $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
     void $.ui.open({ id: FILES_PANE, title: 'Files', columns: 64 })
-    $.clock.every(SYNC_MS, () => publishScroll($, sync, PANE))
+    // A failed tick is dropped: the next scroll reports the rows again.
+    $.clock.every(SYNC_MS, () => publishScroll($, sync, PANE).catch(() => undefined))
 
     return next(e)
   })

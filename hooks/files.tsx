@@ -9,6 +9,9 @@ import { diffLines, toLines, unified } from './linediff'
 // (so long-lived sessions don't bury what matters). Each unfolds to a combined
 // diff (the file before this session first touched it vs. now on disk) and its
 // touches, each with ↗ to jump to that moment in the chat.
+//
+// calls.ts imports recordTouch from here, so this file must not import
+// calls.ts: that would be an import cycle.
 
 export const FILES_PANE = 'toolshed-files'
 const MAX_TOUCHES = 50
@@ -93,7 +96,8 @@ function buildCombined(original: string, now: string): Combined {
  *
  * Lives in the module, not in `$.state`: it's derived and cheap to lose (a
  * reload starts it empty and the next draw refills it). Each entry holds two
- * copies of a file, so only the most recently used few are kept.
+ * copies of a file, so folded files are dropped past MAX_CACHED. Unfolded
+ * ones always stay: the draw in progress needs them all.
  */
 const MAX_CACHED = 8
 const combinedCache = new Map<string, { original: string; now: string; result: Combined }>()
@@ -104,12 +108,19 @@ function cachedCombined(path: string, original: string, now: string): Combined {
     hit && hit.original === original && hit.now === now ? hit.result : buildCombined(original, now)
 
   // A Map keeps insertion order: re-inserting marks this path most recent,
-  // so the first key is always the least recently used.
+  // so iteration goes from least to most recently used.
   combinedCache.delete(path)
   combinedCache.set(path, { original, now, result })
-  if (combinedCache.size > MAX_CACHED) combinedCache.delete(combinedCache.keys().next().value!)
 
   return result
+}
+
+/** Drop folded files' diffs, least recently used first, down to MAX_CACHED. */
+function evictFolded(open: ReadonlySet<string>): void {
+  for (const path of combinedCache.keys()) {
+    if (combinedCache.size <= MAX_CACHED) return
+    if (!open.has(path)) combinedCache.delete(path)
+  }
 }
 
 /** The file before this session first touched it, vs. the file on disk now. */
@@ -133,6 +144,7 @@ export function registerFiles(on: On): void {
     const [all, open] = await Promise.all([read($, files), read($, filesOpen)])
     const list = Object.values(all).sort((a, b) => b.lastAt - a.lastAt)
     const isOpen = new Set(open)
+    evictFolded(isOpen)
     const now = Date.now()
 
     const toggle = (path: string) => () =>
