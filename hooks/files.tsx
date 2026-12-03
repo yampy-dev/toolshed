@@ -87,27 +87,30 @@ function buildCombined(original: string, now: string): Combined {
 }
 
 /**
- * Combined diffs, rebuilt only when a file's text changes. The pane redraws
- * often (every scroll tick that changes state), and a diff of a big rewrite
- * takes a noticeable moment, so redraws reuse the last one.
+ * Combined diffs by path, rebuilt only when a file's text changes. The tab
+ * redraws on its own state changes, tab switches and resizes, and a diff of a
+ * big rewrite takes a noticeable moment, so redraws reuse the last one.
  *
  * Lives in the module, not in `$.state`: it's derived and cheap to lose (a
- * reload starts it empty and the next draw refills it).
+ * reload starts it empty and the next draw refills it). Each entry holds two
+ * copies of a file, so only the most recently used few are kept.
  */
-class CombinedCache {
-  private readonly byPath = new Map<string, { original: string; now: string; result: Combined }>()
+const MAX_CACHED = 8
+const combinedCache = new Map<string, { original: string; now: string; result: Combined }>()
 
-  get(path: string, original: string, now: string): Combined {
-    const hit = this.byPath.get(path)
-    if (hit && hit.original === original && hit.now === now) return hit.result
-    const result = buildCombined(original, now)
-    this.byPath.set(path, { original, now, result })
+function cachedCombined(path: string, original: string, now: string): Combined {
+  const hit = combinedCache.get(path)
+  const result =
+    hit && hit.original === original && hit.now === now ? hit.result : buildCombined(original, now)
 
-    return result
-  }
+  // A Map keeps insertion order: re-inserting marks this path most recent,
+  // so the first key is always the least recently used.
+  combinedCache.delete(path)
+  combinedCache.set(path, { original, now, result })
+  if (combinedCache.size > MAX_CACHED) combinedCache.delete(combinedCache.keys().next().value!)
+
+  return result
 }
-
-const combinedCache = new CombinedCache()
 
 /** The file before this session first touched it, vs. the file on disk now. */
 async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
@@ -121,7 +124,7 @@ async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
     return { kind: 'note', text: 'The file is gone from disk now.' }
   }
 
-  return combinedCache.get(f.path, f.original, now)
+  return cachedCombined(f.path, f.original, now)
 }
 
 export function registerFiles(on: On): void {
