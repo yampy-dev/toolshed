@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, RenderElement } from 'claude-code'
 
 import type { FileRecord, ShedCall } from '../types'
+import { clock, cutAtHunk, jumpTo, shortPath } from './common'
 import { diffLines, toLines, unified } from './linediff'
 
 // The Files tab: the files this session changed, most recently touched first
@@ -55,20 +56,7 @@ export async function recordTouch(
   })
 }
 
-function shortPath(p: string): string {
-  const parts = p.split(/[\\/]/).filter(Boolean)
-
-  return parts.length <= 3 ? p : `…/${parts.slice(-3).join('/')}`
-}
-
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-
-function clock(at: number): string {
-  const d = new Date(at)
-  const h = d.getHours()
-
-  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}${h < 12 ? 'am' : 'pm'}`
-}
 
 /**
  * When a file was last touched, as a fixed timestamp: "12:41pm" today,
@@ -87,6 +75,40 @@ type Combined =
   | { kind: 'diff'; text: string; adds: number; dels: number; isCut: boolean }
   | { kind: 'note'; text: string }
 
+/** The combined diff from a file's starting text to its text now. */
+function buildCombined(original: string, now: string): Combined {
+  const ops = diffLines(toLines(original), toLines(now))
+  if (!ops) return { kind: 'note', text: 'Too many changes to draw a combined diff here.' }
+  const u = unified(ops)
+  if (u.text === '') return { kind: 'note', text: "No net change: it's back to how this session found it." }
+  const { lines, isCut } = cutAtHunk(u.text.split('\n'), MAX_COMBINED_LINES)
+
+  return { kind: 'diff', text: lines.join('\n'), adds: u.adds, dels: u.dels, isCut }
+}
+
+/**
+ * Combined diffs, rebuilt only when a file's text changes. The pane redraws
+ * often (every scroll tick that changes state), and a diff of a big rewrite
+ * takes a noticeable moment, so redraws reuse the last one.
+ *
+ * Lives in the module, not in `$.state`: it's derived and cheap to lose (a
+ * reload starts it empty and the next draw refills it).
+ */
+class CombinedCache {
+  private readonly byPath = new Map<string, { original: string; now: string; result: Combined }>()
+
+  get(path: string, original: string, now: string): Combined {
+    const hit = this.byPath.get(path)
+    if (hit && hit.original === original && hit.now === now) return hit.result
+    const result = buildCombined(original, now)
+    this.byPath.set(path, { original, now, result })
+
+    return result
+  }
+}
+
+const combinedCache = new CombinedCache()
+
 /** The file before this session first touched it, vs. the file on disk now. */
 async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
   if (f.original === undefined) {
@@ -98,18 +120,8 @@ async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
   } catch {
     return { kind: 'note', text: 'The file is gone from disk now.' }
   }
-  const ops = diffLines(toLines(f.original), toLines(now))
-  if (!ops) return { kind: 'note', text: 'Too many changes to draw a combined diff here.' }
-  const u = unified(ops)
-  if (u.text === '') return { kind: 'note', text: "No net change: it's back to how this session found it." }
 
-  const lines = u.text.split('\n')
-  if (lines.length <= MAX_COMBINED_LINES) return { kind: 'diff', ...u, isCut: false }
-  // Cut at a hunk boundary so what's drawn still parses as a diff.
-  let end = MAX_COMBINED_LINES
-  while (end > 1 && !lines[end]!.startsWith('@@')) end--
-
-  return { kind: 'diff', text: lines.slice(0, end > 1 ? end : MAX_COMBINED_LINES).join('\n'), adds: u.adds, dels: u.dels, isCut: true }
+  return combinedCache.get(f.path, f.original, now)
 }
 
 export function registerFiles(on: On): void {
@@ -122,10 +134,7 @@ export function registerFiles(on: On): void {
 
     const toggle = (path: string) => () =>
       update($, filesOpen, ps => (ps.includes(path) ? ps.filter(p => p !== path) : [...ps, path]))
-    const jump = (id: string) => async () => {
-      const moved = await $.ui.scroll({ to: { requestId: id }, block: 'center' })
-      if ('deny' in moved && moved.deny) $.ui.toast(`Toolshed: can't jump there (${moved.deny})`)
-    }
+    const jump = (id: string) => jumpTo($, id)
 
     if (list.length === 0) {
       return <Text dimColor>No files changed yet this session. Edits and writes land here.</Text>
