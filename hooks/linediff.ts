@@ -5,10 +5,17 @@
 
 export type Op = { kind: ' ' | '-' | '+'; line: string }
 
-/** Past this many differing lines (after trimming the shared head and tail),
- *  the diff is skipped: its memory grows with the square of the change
- *  (about 16MB at this cap, when every line differs). */
-export const MAX_MIDDLE_LINES = 2_000
+/** Past this many changed lines (lines added plus removed), the diff is
+ *  skipped. Memory grows with the square of it: about 16MB at the cap.
+ *  Unchanged lines cost almost nothing, so a big file with a few edits,
+ *  however far apart, still diffs. */
+export const MAX_EDITS = 2_000
+
+/** A time guard: past this many lines between the first and last change,
+ *  both sides counted (after trimming the shared head and tail), the diff is
+ *  skipped. Time grows with (these lines × changed lines): about 40ms at
+ *  both caps. */
+export const MAX_MIDDLE_LINES = 20_000
 
 /** The edit script turning `a` into `b`, or undefined when too big to diff. */
 export function diffLines(a: readonly string[], b: readonly string[]): Op[] | undefined {
@@ -26,15 +33,19 @@ export function diffLines(a: readonly string[], b: readonly string[]): Op[] | un
   const midB = b.slice(head, b.length - tail)
   if (midA.length + midB.length > MAX_MIDDLE_LINES) return undefined
 
+  const middle = myers(midA, midB)
+  if (!middle) return undefined
+
   const ops: Op[] = []
   for (let i = 0; i < head; i++) ops.push({ kind: ' ', line: a[i]! })
-  ops.push(...myers(midA, midB))
+  ops.push(...middle)
   for (let i = a.length - tail; i < a.length; i++) ops.push({ kind: ' ', line: a[i]! })
 
   return ops
 }
 
-function myers(a: readonly string[], b: readonly string[]): Op[] {
+/** A shortest edit script, or undefined once it needs more than MAX_EDITS changes. */
+function myers(a: readonly string[], b: readonly string[]): Op[] | undefined {
   const n = a.length
   const m = b.length
   const max = n + m
@@ -43,9 +54,12 @@ function myers(a: readonly string[], b: readonly string[]): Op[] {
   const v = new Int32Array(2 * max + 3)
   const trace: Int32Array[] = []
 
+  // d is the number of changes tried so far.
   for (let d = 0; d <= max; d++) {
-    // Keep only diagonals -d..d: all that round d reached, and all the
-    // backtrack reads from it. Index k of the trace is at k + d.
+    if (d > MAX_EDITS) return undefined
+    // Snapshot before round d: round d-1's frontier, diagonals -(d-1)..d-1,
+    // which is all the backtrack reads at step d. Keeping -d..d is a safe
+    // superset. Index k of the snapshot is at k + d.
     trace.push(v.slice(off - d, off + d + 1))
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[k - 1 + off]! < v[k + 1 + off]!) ? v[k + 1 + off]! : v[k - 1 + off]! + 1
