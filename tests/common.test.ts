@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { clock, cutAtHunk, shortPath } from '../hooks/common'
+import { clock, cutAtHunk, fitDiff, shortPath } from '../hooks/common'
 
 test('shortPath keeps the last three parts, either slash', () => {
   expect(shortPath('a/b/c')).toBe('a/b/c')
@@ -34,5 +34,55 @@ describe('cutAtHunk', () => {
   test('a hard cut that keeps no lines of one side starts that side a line earlier', () => {
     const one = ['@@ -3,3 +3,2 @@', '-x', '-y', '+X', '+Y', '-z']
     expect(cutAtHunk(one, 3)).toEqual({ lines: ['@@ -3,2 +2,0 @@', '-x', '-y'], isCut: true })
+  })
+})
+
+describe('fitDiff', () => {
+  const limits = { maxLines: 400, maxChars: 1_000, maxLineChars: 100 }
+
+  test('small diffs pass through untouched', () => {
+    const lines = ['@@ -1,2 +1,2 @@', ' a', '-b', '+B']
+    expect(fitDiff(lines, limits)).toEqual({ lines, isCut: false })
+  })
+
+  test('a megabyte-long line (a minified file) is clipped, keeping its prefix', () => {
+    const lines = ['@@ -1,1 +1,1 @@', `-${'x'.repeat(1_000_000)}`, `+${'y'.repeat(1_000_000)}`]
+    const fit = fitDiff(lines, limits)
+    expect(fit.isCut).toBe(true)
+    expect(fit.lines[1]!.startsWith('-x')).toBe(true)
+    expect(fit.lines[2]!.startsWith('+y')).toBe(true)
+    expect(fit.lines.every(l => l.length <= limits.maxLineChars)).toBe(true)
+    expect(fit.lines[1]!.endsWith('…')).toBe(true)
+    // The header is left alone, so it still parses.
+    expect(fit.lines[0]).toBe('@@ -1,1 +1,1 @@')
+  })
+
+  test('the total is cut by characters, at a hunk boundary', () => {
+    // Two hunks of a header + 5 lines of 97 chars: ~1,010 chars, over the 1,000 budget.
+    const hunk = (start: number) => [
+      `@@ -${start},5 +${start},5 @@`,
+      ...Array.from({ length: 5 }, (_, i) => ` ${'c'.repeat(95)}${i}`),
+    ]
+    const lines = [...hunk(1), ...hunk(50)]
+    const fit = fitDiff(lines, limits)
+    expect(fit.isCut).toBe(true)
+    expect(fit.lines).toEqual(hunk(1))
+    expect(fit.lines.join('\n').length).toBeLessThanOrEqual(limits.maxChars)
+  })
+
+  test('one hunk over the budget is cut mid-hunk, header recounted', () => {
+    const body = Array.from({ length: 20 }, (_, i) => `+${'n'.repeat(90)}${i}`)
+    const fit = fitDiff(['@@ -0,0 +1,20 @@', ...body], limits)
+    expect(fit.isCut).toBe(true)
+    const kept = fit.lines.length - 1
+    expect(fit.lines[0]).toBe(`@@ -0,0 +1,${kept} @@`)
+    expect(fit.lines.join('\n').length).toBeLessThanOrEqual(limits.maxChars)
+  })
+
+  test('the line cap still applies when lines are short', () => {
+    const lines = ['@@ -1,10 +1,10 @@', ...Array.from({ length: 10 }, (_, i) => ` ${i}`)]
+    const fit = fitDiff(lines, { maxLines: 5, maxChars: 100_000, maxLineChars: 100 })
+    expect(fit.lines).toHaveLength(5)
+    expect(fit.isCut).toBe(true)
   })
 })
