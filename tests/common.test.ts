@@ -26,8 +26,13 @@ describe('cutAtHunk', () => {
     expect(cutAtHunk(diff, 5)).toEqual({ lines: diff.slice(0, 3), isCut: true })
   })
 
-  test('one hunk longer than the cap: a hard cut', () => {
-    const one = ['@@ -1,9 +1,9 @@', '-1', '-2', '-3', '-4', '-5']
-    expect(cutAtHunk(one, 3)).toEqual({ lines: one.slice(0, 3), isCut: true })
+  test('one hunk longer than the cap: a hard cut, its header recounted to match', () => {
+    const one = ['@@ -4,5 +4,4 @@', ' a', '-b', '+B', ' c', '-d', ' e']
+    expect(cutAtHunk(one, 4)).toEqual({ lines: ['@@ -4,2 +4,2 @@', ' a', '-b', '+B'], isCut: true })
+  })
+
+  test('a hard cut that keeps no lines of one side starts that side a line earlier', () => {
+    const one = ['@@ -3,3 +3,2 @@', '-x', '-y', '+X', '+Y', '-z']
+    expect(cutAtHunk(one, 3)).toEqual({ lines: ['@@ -3,2 +2,0 @@', '-x', '-y'], isCut: true })
   })
 })

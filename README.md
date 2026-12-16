@@ -1,3 +1,5 @@
+<img src=".claude-plugin/icon.png" alt="" width="96" align="right">
+
 # Toolshed
 
 A Claude Code mod that moves tool calls out of the chat and into a side pane that scrolls along with it. The conversation stays readable, and every command, file edit and search is still one glance away, in full.
@@ -17,6 +19,14 @@ Tool calls are quoted as they ran, shortened with a visible `…` when they're l
 ## Install
 
 Toolshed is a mod: a Claude Code plugin with a hooks module. Mods are an early-access Claude Code feature, and their API may change without notice.
+
+Install it (Claude Code 2.1.275 or later):
+
+```
+/plugin install toolshed --marketplace yampy-dev/toolshed
+```
+
+Or load it from a folder, to work on it:
 
 1. Clone the repository:
    ```sh

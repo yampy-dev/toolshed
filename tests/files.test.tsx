@@ -30,6 +30,39 @@ function engine(on: any, results: unknown[], disk: (e: unknown) => string = defa
   on('fs.read', (_: unknown, e: unknown) => ({ value: disk(e) }))
 }
 
+/** Opens the Files tab on one edited file whose read fails; `size` undefined: the file is gone. */
+async function unreadable($: any, on: any, size: number | undefined): Promise<string | undefined> {
+  engine(on, [{ filePath: '/repo/big.ts', originalFile: 'one\n', structuredPatch: patch(['-one', '+ONE']) }], () => {
+    throw new Error('read refused')
+  })
+  on('fs.stat', () => {
+    if (size === undefined) throw new Error('ENOENT')
+    return { value: { kind: 'file', size, mtimeMs: 0, isLink: false } }
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/big.ts', old_string: 'one', new_string: 'ONE' })
+  const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
+  await ui.press({ key: 'ftoggle-/repo/big.ts' })
+  const text = (await ui.find({ type: 'Text', text: /no combined diff|gone from disk/ }))?.text
+  await ui.unmount()
+
+  return text
+}
+
+test('files: a file still there but over the read limit says why', async ($, on) => {
+  expect(await unreadable($, on, 5_000_000)).toBe(
+    "The file is there but couldn't be read (reads over 4 MiB are refused), so there's no combined diff.",
+  )
+})
+
+test('files: a small file that fails to read does not blame its size', async ($, on) => {
+  expect(await unreadable($, on, 100)).toBe("The file is there but couldn't be read, so there's no combined diff.")
+})
+
+test('files: a file that is really gone says so', async ($, on) => {
+  expect(await unreadable($, on, undefined)).toBe('The file is gone from disk now.')
+})
+
 const patch = (lines: string[], oldStart = 1, newStart = 1) => [
   { oldStart, oldLines: lines.filter(l => !l.startsWith('+')).length, newStart, newLines: lines.filter(l => !l.startsWith('-')).length, lines },
 ]

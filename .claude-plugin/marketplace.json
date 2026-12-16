@@ -1,0 +1,14 @@
+{
+  "name": "toolshed",
+  "owner": {
+    "name": "yampy-dev"
+  },
+  "description": "Moves tool calls out of the conversation into a side pane that scrolls along with the chat.",
+  "plugins": [
+    {
+      "name": "toolshed",
+      "source": "./",
+      "description": "Moves tool calls out of the conversation into a side pane that scrolls along with the chat."
+    }
+  ]
+}

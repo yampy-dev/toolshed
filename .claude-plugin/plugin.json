@@ -2,5 +2,9 @@
   "name": "toolshed",
   "version": "0.1.0",
   "description": "Moves tool calls out of the conversation into a side pane that scrolls along with the chat.",
+  "author": {
+    "name": "yampy-dev"
+  },
+  "license": "MIT",
   "types": "./types/index.d.ts"
 }

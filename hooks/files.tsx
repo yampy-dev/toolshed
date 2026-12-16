@@ -18,6 +18,8 @@ const MAX_TOUCHES = 50
 /** Past this, the original isn't kept and no combined diff is drawn. */
 const MAX_ORIGINAL_CHARS = 300_000
 const MAX_COMBINED_LINES = 600
+/** `$.fs.read` refuses files larger than this. */
+const MAX_READ_BYTES = 4 * 1024 * 1024
 
 const files = atom({ plugin: 'toolshed', key: 'files' } as const, {} as Record<string, FileRecord>, {
   shape: 'files-1',
@@ -132,7 +134,16 @@ async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
   try {
     now = (await $.fs.read(f.path)) as string
   } catch {
-    return { kind: 'note', text: 'The file is gone from disk now.' }
+    // A read can fail with the file still there (over 4 MiB, permissions, a
+    // lock on Windows), so check before calling it gone. Name the size limit
+    // only when the size is the likely reason.
+    const size = await $.fs.stat(f.path).then(
+      s => s.size,
+      () => undefined,
+    )
+    if (size === undefined) return { kind: 'note', text: 'The file is gone from disk now.' }
+    const why = size > MAX_READ_BYTES ? ' (reads over 4 MiB are refused)' : ''
+    return { kind: 'note', text: `The file is there but couldn't be read${why}, so there's no combined diff.` }
   }
 
   return cachedCombined(f.path, f.original, now)
