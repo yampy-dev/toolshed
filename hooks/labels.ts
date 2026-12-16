@@ -4,8 +4,9 @@ import { clock, shortPath } from './common'
 // How a call reads at a glance: its status mark, its one-line label, and the
 // reference the 💬 ask button inserts. Shared by the pane and the transcript.
 //
-// Design rule (IDEAS.md): shorten, never rewrite. Labels quote the call as it
-// was, cut with a visible `…` when too long.
+// Design rule: shorten, never rewrite. Labels quote the call as it was, cut
+// with a visible `…` when too long. A reworded call reads like a different
+// call, and breaks exact-text search of the transcript later.
 
 export const STATUS_MARK: Record<CallStatus, string> = {
   running: '◌',
