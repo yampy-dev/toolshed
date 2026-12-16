@@ -41,6 +41,10 @@ declare module 'claude-code' {
       files: Shaped<Record<string, FileRecord>>
       /** Paths unfolded in the Files tab. */
       filesOpen: string[]
+      /** When the Files tab was last started fresh (0: never, so "this session"). */
+      filesFrom: number
+      /** Paths hidden from the Files tab (× on a row), until touched again. */
+      filesHidden: string[]
       /** Tool-call ids whose transcript rows are on screen right now. */
       visible: string[]
       /** Tool-call ids whose details (the diff) are unfolded in the pane. */
