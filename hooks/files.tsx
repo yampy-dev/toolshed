@@ -26,6 +26,19 @@ const files = atom({ plugin: 'toolshed', key: 'files' } as const, {} as Record<s
   shape: 'files-1',
 })
 const filesOpen = atom({ plugin: 'toolshed', key: 'filesOpen' } as const, [] as string[])
+/** When the list was last started fresh; 0 means never ("this session"). */
+const filesFrom = atom({ plugin: 'toolshed', key: 'filesFrom' } as const, 0)
+/** Paths hidden with ×. A new edit to one brings it back (it's newest then). */
+const filesHidden = atom({ plugin: 'toolshed', key: 'filesHidden' } as const, [] as string[])
+
+/** [start fresh] can't be undone, so it takes a second press within this long. */
+const CONFIRM_MS = 5_000
+/**
+ * Until when a first press of [start fresh] waits for the second; 0 when not
+ * armed. In $.state, not module memory, so that its timer's write (back to 0)
+ * redraws the tab: a state write always redraws what reads it.
+ */
+const filesArmedUntil = atom({ plugin: 'toolshed', key: 'filesArmedUntil' } as const, 0)
 
 /** Record an Edit/Write that went through, from its call and the tool's result. */
 export async function recordTouch(
@@ -40,8 +53,12 @@ export async function recordTouch(
   const at = Date.now()
   const touch = { id: call.id, tool: call.tool, at, adds: diff.adds, dels: diff.dels }
 
+  // A hidden file that's edited again comes back: it's the newest now.
+  await update($, filesHidden, hs => (hs.includes(path) ? hs.filter(p => p !== path) : hs))
+
   // The file's text before this call: what the session started from, if this
-  // is its first touch. A created file started empty.
+  // is its first touch (or the first since [start fresh], which is how a fresh
+  // start re-baselines for free). A created file started empty.
   const isCreate = r.type === 'create'
   const before = isCreate ? '' : typeof r.originalFile === 'string' ? r.originalFile : undefined
   const keep = before !== undefined && before.length <= MAX_ORIGINAL_CHARS ? before : undefined
@@ -153,8 +170,17 @@ async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
 export function registerFiles(on: On): void {
   on('ui.render', { component: 'Pane', requestId: FILES_PANE }, async ($, e) => {
     const { Box, Text, Button, Code } = $.ui.resolve(e)
-    const [all, open] = await Promise.all([read($, files), read($, filesOpen)])
-    const list = Object.values(all).sort((a, b) => b.lastAt - a.lastAt)
+    const [all, open, from, hidden, armedUntil] = await Promise.all([
+      read($, files),
+      read($, filesOpen),
+      read($, filesFrom),
+      read($, filesHidden),
+      read($, filesArmedUntil),
+    ])
+    const isHidden = new Set(hidden)
+    const list = Object.values(all)
+      .filter(f => !isHidden.has(f.path))
+      .sort((a, b) => b.lastAt - a.lastAt)
     const isOpen = new Set(open)
     evictFolded(isOpen)
     const now = Date.now()
@@ -162,9 +188,66 @@ export function registerFiles(on: On): void {
     const toggle = (path: string) => () =>
       update($, filesOpen, ps => (ps.includes(path) ? ps.filter(p => p !== path) : [...ps, path]))
     const jump = (id: string) => jumpTo($, id)
+    const hide = (path: string) => async () => {
+      await update($, filesHidden, hs => (hs.includes(path) ? hs : [...hs, path]))
+      await update($, filesOpen, ps => ps.filter(p => p !== path))
+    }
+    const showAll = () => update($, filesHidden, () => [])
+    // Clears the list. Each file's next Edit/Write reports its text just
+    // before that edit, which becomes its new starting version, so combined
+    // diffs then show only what changed since the press.
+    const startFresh = async () => {
+      const t = await $.clock.now()
+      const until = await read($, filesArmedUntil)
+      if (until === 0 || t > until) {
+        const next = t + CONFIRM_MS
+        await update($, filesArmedUntil, () => next)
+        // Disarm when the window closes (unless a second press, or a newer
+        // arming, came first), so the label never promises a clear that a
+        // press would no longer do.
+        $.clock.after(CONFIRM_MS, () => update($, filesArmedUntil, u => (u === next ? 0 : u)))
+        return
+      }
+      await update($, filesArmedUntil, () => 0)
+      await update($, files, () => ({}))
+      await update($, filesOpen, () => [])
+      await update($, filesHidden, () => [])
+      await update($, filesFrom, () => t)
+    }
+    // The timer resets it to 0; the clock check also covers a reload, which
+    // drops timers. Asked only while armed, so an idle tab never needs it.
+    const isArmed = armedUntil > 0 && (await $.clock.now()) <= armedUntil
 
-    if (list.length === 0) {
-      return <Text dimColor>No files changed yet this session. Edits and writes land here.</Text>
+    const since = from > 0 ? `since ${when(from, now)}` : 'this session'
+    const controls = (
+      <Box flexDirection="row">
+        <Button key="files-start-fresh" plain dimColor={!isArmed} onPress={startFresh}>
+          <Text color={isArmed ? 'yellow' : undefined}>
+            {isArmed ? '[press again to clear the list]' : '[start fresh]'}
+          </Text>
+        </Button>
+        {hidden.length > 0 && <Text dimColor>{`  ${hidden.length} hidden `}</Text>}
+        {hidden.length > 0 && (
+          <Button key="files-show-all" plain dimColor onPress={showAll}>
+            <Text>[show all]</Text>
+          </Button>
+        )}
+      </Box>
+    )
+
+    // Nothing recorded at all (hidden files still count as recorded: they
+    // get the header and its totals below, with a note in place of rows).
+    if (Object.keys(all).length === 0) {
+      return (
+        <Box flexDirection="column">
+          <Text dimColor>
+            {from > 0
+              ? `No files changed since you started fresh at ${when(from, now)}. Edits and writes land here.`
+              : 'No files changed yet this session. Edits and writes land here.'}
+          </Text>
+          {from > 0 && controls}
+        </Box>
+      )
     }
 
     const rows: RenderElement[] = []
@@ -216,9 +299,14 @@ export function registerFiles(on: On): void {
 
       rows.push(
         <Box key={`file-${f.path}`} flexDirection="column" marginBottom={1}>
-          <Button key={`ftoggle-${f.path}`} plain onPress={toggle(f.path)}>
-            {header}
-          </Button>
+          <Box flexDirection="row">
+            <Button key={`ftoggle-${f.path}`} plain onPress={toggle(f.path)}>
+              {header}
+            </Button>
+            <Button key={`fhide-${f.path}`} plain dimColor onPress={hide(f.path)}>
+              <Text>  ×</Text>
+            </Button>
+          </Box>
           {opened && (
             <Box flexDirection="column" marginLeft={2}>
               {body}
@@ -231,22 +319,26 @@ export function registerFiles(on: On): void {
     // The brag: lines written this session (every + and − across all edits,
     // so rewriting the same lines counts again). Cheap by design; each file's
     // combined diff has the net when the honest number is wanted.
-    const totalAdds = list.reduce((n, f) => n + f.touches.reduce((m, t) => m + t.adds, 0), 0)
-    const totalDels = list.reduce((n, f) => n + f.touches.reduce((m, t) => m + t.dels, 0), 0)
-    const created = list.filter(f => f.isNew).length
+    // Counts everything since the last [start fresh], hidden files included:
+    // hiding tidies the view, it doesn't change the record (the maintainer's call).
+    const everything = Object.values(all)
+    const totalAdds = everything.reduce((n, f) => n + f.touches.reduce((m, t) => m + t.adds, 0), 0)
+    const totalDels = everything.reduce((n, f) => n + f.touches.reduce((m, t) => m + t.dels, 0), 0)
+    const created = everything.filter(f => f.isNew).length
 
     return (
       <Box flexDirection="column">
         <Text>
-          <Text bold>{`${list.length} file${list.length === 1 ? '' : 's'} changed`}</Text>
+          <Text bold>{`${everything.length} file${everything.length === 1 ? '' : 's'} changed`}</Text>
           <Text dimColor>{' · '}</Text>
           <Text color="green">{`+${totalAdds}`}</Text>
           <Text color="red">{` −${totalDels}`}</Text>
           {created > 0 && <Text dimColor>{` · ${created} created`}</Text>}
         </Text>
-        <Text dimColor>{'this session · newest first'}</Text>
+        <Text dimColor>{`${since} · newest first`}</Text>
+        {controls}
         <Text> </Text>
-        {rows}
+        {list.length === 0 ? <Text dimColor>Every changed file is hidden.</Text> : rows}
       </Box>
     )
   })

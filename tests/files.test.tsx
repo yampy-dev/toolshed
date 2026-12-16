@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 import { when } from '../hooks/files'
 
@@ -21,11 +21,11 @@ const NOW = 'one\nTWO\nthree\nfour\nfive\n'
 
 const defaultDisk = (e: unknown) => (JSON.stringify(e).includes('a.ts') ? NOW : 'new file\n')
 
-function engine(on: any, results: unknown[], disk: (e: unknown) => string = defaultDisk) {
+function engine(on: any, results: unknown[], disk: (e: unknown) => string = defaultDisk, isClockMocked = false) {
   on('command.register', () => ({ value: { command: 'toolshed' } }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('clock.every', () => ({ value: {} }))
+  if (!isClockMocked) on('clock.every', () => ({ value: {} }))
   on('tool.call', () => ({ result: results.shift(), text: 'ok' }))
   on('fs.read', (_: unknown, e: unknown) => ({ value: disk(e) }))
 }
@@ -137,4 +137,95 @@ test('files: last-touched is a fixed timestamp, with the date when not today', (
   expect(when(new Date(2026, 10, 18, 12, 41).getTime(), now)).toBe('12:41pm')
   expect(when(new Date(2026, 10, 18, 0, 5).getTime(), now)).toBe('12:05am')
   expect(when(new Date(2026, 10, 16, 15, 2).getTime(), now)).toBe('Nov 16, 3:02pm')
+})
+
+test('files: [start fresh] takes two presses, then the next edit sets a new starting version', async ($, on) => {
+  const AFTER_FIRST = 'one\nTWO\nthree\nfour\n'
+  const results = [
+    // Before the fresh start: two → TWO.
+    { filePath: '/repo/a.ts', originalFile: ORIGINAL, structuredPatch: patch([' one', '-two', '+TWO', ' three']) },
+    // After it: four → four + five. Its originalFile is the file just before
+    // this edit, which becomes the new starting version.
+    { filePath: '/repo/a.ts', originalFile: AFTER_FIRST, structuredPatch: patch([' four', '+five'], 4, 4) },
+  ]
+  mock.clock(on, { now: Date.now() })
+  engine(on, results, defaultDisk, true)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'two', new_string: 'TWO' })
+  const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
+
+  // One press only arms it; nothing is cleared yet.
+  await ui.press({ key: 'files-start-fresh' })
+  expect(await ui.find({ type: 'Text', text: /press again to clear/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /1 file changed/ })).toBeDefined()
+
+  // The second press clears.
+  await ui.press({ key: 'files-start-fresh' })
+  expect((await ui.find({ type: 'Text', text: /started fresh at/ }))?.text).toContain('No files changed since you started fresh')
+
+  // The next edit brings the file back, measured from just before that edit.
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'four', new_string: 'four\nfive' })
+  expect((await ui.find({ type: 'Text', text: /since .* · newest first/ }))?.text).toMatch(/^since /)
+  await ui.press({ key: 'ftoggle-/repo/a.ts' })
+  const combined = (await ui.find({ type: 'Code' }))?.text ?? ''
+  expect(combined).toContain('+five')
+  expect(combined).not.toContain('-two') // the pre-fresh change is part of the new starting version
+  await ui.unmount()
+})
+
+test('files: × hides a file, [show all] brings it back, and a new edit unhides it', async ($, on) => {
+  const results = [
+    { filePath: '/repo/a.ts', originalFile: ORIGINAL, structuredPatch: patch([' one', '-two', '+TWO', ' three']) },
+    { type: 'create', filePath: '/repo/b.ts', content: 'new file\n', structuredPatch: [], originalFile: null },
+    { filePath: '/repo/a.ts', originalFile: 'one\nTWO\nthree\nfour\n', structuredPatch: patch([' four', '+five'], 4, 4) },
+  ]
+  engine(on, results)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'two', new_string: 'TWO' })
+  await $.tool.call({ tool: 'Write', file_path: '/repo/b.ts', content: 'new file\n' })
+  const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
+
+  await ui.press({ key: 'fhide-/repo/a.ts' })
+  expect(await ui.find({ type: 'Button', key: 'ftoggle-/repo/a.ts' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /hidden/ }))?.text).toContain('1 hidden')
+  // Hiding tidies the view, not the record: the totals still count a.ts
+  // (a.ts +1 −1, b.ts created +1).
+  expect((await ui.find({ type: 'Text', text: /files changed/ }))?.text).toBe('2 files changed · +2 −1 · 1 created')
+
+  // Even with every file hidden, the header and its totals stay.
+  await ui.press({ key: 'fhide-/repo/b.ts' })
+  expect((await ui.find({ type: 'Text', text: /files changed/ }))?.text).toBe('2 files changed · +2 −1 · 1 created')
+  expect(await ui.find({ type: 'Text', text: /Every changed file is hidden/ })).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /hidden/ }))?.text).toContain('2 hidden')
+
+  await ui.press({ key: 'files-show-all' })
+  expect(await ui.find({ type: 'Button', key: 'ftoggle-/repo/a.ts' })).toBeDefined()
+
+  // Hide it again, then edit it: it's back on its own.
+  await ui.press({ key: 'fhide-/repo/a.ts' })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'four', new_string: 'four\nfive' })
+  expect(await ui.find({ type: 'Button', key: 'ftoggle-/repo/a.ts' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('files: an armed [start fresh] goes back to normal when its 5 seconds are up', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.now() })
+  engine(on, [{ filePath: '/repo/a.ts', originalFile: ORIGINAL, structuredPatch: patch([' one', '-two', '+TWO', ' three']) }], defaultDisk, true)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.tool.call({ tool: 'Edit', file_path: '/repo/a.ts', old_string: 'two', new_string: 'TWO' })
+  const ui = await $.ui.mount({ ...FILES, surface: 'terminal' })
+
+  await ui.press({ key: 'files-start-fresh' })
+  expect(await ui.find({ type: 'Text', text: /press again to clear/ })).toBeDefined()
+
+  // The window closes: the label says so without anyone touching it...
+  await clock.advance(5_001)
+  expect(await ui.find({ type: 'Text', text: /press again to clear/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /\[start fresh\]/ })).toBeDefined()
+
+  // ...and a press now only arms it again: nothing is cleared.
+  await ui.press({ key: 'files-start-fresh' })
+  expect(await ui.find({ type: 'Text', text: /1 file changed/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /press again to clear/ })).toBeDefined()
+  await ui.unmount()
 })
