@@ -132,7 +132,15 @@ async function combined($: EngineInterface, f: FileRecord): Promise<Combined> {
   try {
     now = (await $.fs.read(f.path)) as string
   } catch {
-    return { kind: 'note', text: 'The file is gone from disk now.' }
+    // A read can fail with the file still there (reads over 4 MiB are
+    // refused), so check before calling it gone.
+    const isThere = await $.fs.stat(f.path).then(
+      () => true,
+      () => false,
+    )
+    return isThere
+      ? { kind: 'note', text: "The file is there but couldn't be read (reads over 4 MiB are refused), so there's no combined diff." }
+      : { kind: 'note', text: 'The file is gone from disk now.' }
   }
 
   return cachedCombined(f.path, f.original, now)

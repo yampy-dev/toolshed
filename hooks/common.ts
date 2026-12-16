@@ -20,15 +20,29 @@ export function clock(at: number): string {
 
 /**
  * Cut diff lines to at most `max`, at a hunk boundary so what's drawn still
- * parses as a diff. Falls back to a hard cut when the first hunk alone is
- * longer than `max`.
+ * parses as a diff. When the first hunk alone is longer than `max`, it's cut
+ * mid-hunk and its header recounted, so it still parses (and draws colored).
  */
 export function cutAtHunk(lines: string[], max: number): { lines: string[]; isCut: boolean } {
   if (lines.length <= max) return { lines, isCut: false }
   let end = max
   while (end > 1 && !lines[end]?.startsWith('@@')) end--
+  if (end > 1) return { lines: lines.slice(0, end), isCut: true }
 
-  return { lines: lines.slice(0, end > 1 ? end : max), isCut: true }
+  const kept = lines.slice(0, max)
+  const header = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@(.*)$/.exec(kept[0] ?? '')
+  if (!header) return { lines: kept, isCut: true }
+  const body = kept.slice(1)
+  const oldCount = body.filter(l => !l.startsWith('+')).length
+  const newCount = body.filter(l => !l.startsWith('-')).length
+  // A side the cut empties starts at the line before, as unified diffs write it.
+  const start = (from: string, was: string, count: number) =>
+    count === 0 && Number(was) > 0 ? Math.max(0, Number(from) - 1) : Number(from)
+  kept[0] =
+    `@@ -${start(header[1]!, header[2]!, oldCount)},${oldCount} ` +
+    `+${start(header[3]!, header[4]!, newCount)},${newCount} @@${header[5]}`
+
+  return { lines: kept, isCut: true }
 }
 
 /** A button handler that scrolls the chat to a tool call, or says why it can't. */
