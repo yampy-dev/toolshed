@@ -6,15 +6,37 @@ import { MAX_DIFF_LINES, readCalls } from './calls'
 import { jumpTo } from './common'
 import { askText, STATUS_COLOR, STATUS_MARK } from './labels'
 import { readVisible } from './sync'
+import { callCost, pickWindow } from './window'
 
 // The Toolshed pane: every call in full, beside the chat. Each one folds open
 // to its diff or longer output, jumps (↗) to its place in the chat, and can
 // be asked about (💬). Calls on screen in the chat are marked with ▌.
+//
+// It draws a window of the calls, not all of them: the engine cuts a pane's
+// text past 100,000 characters, which in a long session would cut off the
+// newest calls (window.ts has the rule).
 
 export const PANE = 'toolshed'
 
 /** Tool-call ids whose details are unfolded in the pane. */
 const expanded = atom({ plugin: 'toolshed', key: 'expanded' } as const, [] as string[])
+
+/**
+ * The call the window was last anchored on, or undefined while it follows
+ * the newest. Kept so the window stays put while the chat shows a stretch
+ * with no tool calls on screen. Module memory, not $.state: written while
+ * drawing (which may not write state), and fine to lose on a reload.
+ */
+let lastAnchorId: string | undefined
+
+/** Where the window should sit: undefined to follow the newest call. */
+function anchorFor(list: readonly ShedCall[], shown: ReadonlySet<string>): string | undefined {
+  const newest = list[list.length - 1]
+  if (newest && shown.has(newest.id)) return undefined
+  const first = list.find(c => shown.has(c.id))
+
+  return first ? first.id : lastAnchorId
+}
 
 export function registerPane(on: On): void {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -64,9 +86,27 @@ export function registerPane(on: On): void {
       </Box>
     )
 
+    // Only the calls that fit the text budget: around the chat's position, or
+    // the newest when the chat is at its end.
+    const anchorId = anchorFor(list, shown)
+    lastAnchorId = anchorId
+    const anchorAt = anchorId === undefined ? -1 : list.findIndex(c => c.id === anchorId)
+    const win = pickWindow(
+      list.map(c => callCost(c, open.has(c.id))),
+      anchorAt >= 0 ? anchorAt : undefined,
+    )
+    const older = win.start
+    const newer = list.length - win.end
+    const plural = (n: number) => `${n} ${n === 1 ? 'call' : 'calls'}`
+
     return (
       <Box flexDirection="column">
-        {list.map(call => {
+        {older > 0 && (
+          <Box marginBottom={1}>
+            <Text dimColor>{`… ${plural(older)} older, not drawn here. Scroll the chat up to bring them in.`}</Text>
+          </Box>
+        )}
+        {list.slice(win.start, win.end).map(call => {
           const isShown = shown.has(call.id)
           const isOpen = open.has(call.id)
           const isFoldable = Boolean(call.diff || call.full)
@@ -134,6 +174,11 @@ export function registerPane(on: On): void {
             </Box>
           )
         })}
+        {newer > 0 && (
+          <Box marginBottom={1}>
+            <Text dimColor>{`… ${plural(newer)} newer. Scroll the chat down to bring them back.`}</Text>
+          </Box>
+        )}
         {toolbar}
       </Box>
     )
