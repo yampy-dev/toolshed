@@ -1,0 +1,58 @@
+# Fails a push or pull request that brings in a word on a private block list
+# (for example, personal names that shouldn't appear in this repository).
+#
+# The list lives in the repository secret NAME_GUARD, as one case-insensitive
+# extended regular expression (`one|two`), so this file never names what it
+# blocks. Failures report where (file:line, commit, PR field), never the text.
+# Pull requests from forks get no secrets, so for them the check is skipped.
+
+name: Name guard
+
+on:
+  push:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check files, commit messages and the pull request
+        env:
+          PATTERN: ${{ secrets.NAME_GUARD }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ -z "$PATTERN" ]; then
+            echo "::warning::No NAME_GUARD secret available (a fork's pull request?): skipped."
+            exit 0
+          fi
+          found=0
+
+          files=$(git grep -I -i -n -E -e "$PATTERN" -- . | cut -d: -f1,2)
+          if [ -n "$files" ]; then
+            echo "::error::Blocked word in files (file:line):"
+            echo "$files"
+            found=1
+          fi
+
+          for c in $(git rev-list HEAD); do
+            if git log -1 --format=%B "$c" | grep -q -i -E -e "$PATTERN"; then
+              echo "::error::Blocked word in the message of commit $c"
+              found=1
+            fi
+          done
+
+          if printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | grep -q -i -E -e "$PATTERN"; then
+            echo "::error::Blocked word in the pull request's title or description"
+            found=1
+          fi
+
+          exit $found
