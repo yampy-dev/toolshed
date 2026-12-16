@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, RenderElement } from 'claude-code'
 
 import type { FileRecord, ShedCall } from '../types'
-import { clock, cutAtHunk, jumpTo, shortPath } from './common'
+import { clock, fitDiff, jumpTo, shortPath } from './common'
 import { diffLines, toLines, unified } from './linediff'
 
 // The Files tab: the files this session changed, most recently touched first
@@ -17,7 +17,8 @@ export const FILES_PANE = 'toolshed-files'
 const MAX_TOUCHES = 50
 /** Past this, the original isn't kept and no combined diff is drawn. */
 const MAX_ORIGINAL_CHARS = 300_000
-const MAX_COMBINED_LINES = 600
+/** A combined diff, as drawn: same idea as a call's diff, with more room. */
+const COMBINED_LIMITS = { maxLines: 600, maxChars: 30_000, maxLineChars: 1_000 }
 /** `$.fs.read` refuses files larger than this. */
 const MAX_READ_BYTES = 4 * 1024 * 1024
 
@@ -86,7 +87,7 @@ function buildCombined(original: string, now: string): Combined {
   if (!ops) return { kind: 'note', text: 'Too many changes to draw a combined diff here.' }
   const u = unified(ops)
   if (u.text === '') return { kind: 'note', text: "No net change: it's back to how this session found it." }
-  const { lines, isCut } = cutAtHunk(u.text.split('\n'), MAX_COMBINED_LINES)
+  const { lines, isCut } = fitDiff(u.text.split('\n'), COMBINED_LIMITS)
 
   return { kind: 'diff', text: lines.join('\n'), adds: u.adds, dels: u.dels, isCut }
 }
@@ -193,7 +194,7 @@ export function registerFiles(on: On): void {
           body.push(<Code key={`combined-${f.path}`} source={c.text} format="diff" path={f.path} />)
           body.push(
             <Text dimColor>
-              {`net +${c.adds} −${c.dels}${c.isCut ? ` · cut at ${MAX_COMBINED_LINES} lines` : ''}`}
+              {`net +${c.adds} −${c.dels}${c.isCut ? ' · cut to fit (too long to show in full)' : ''}`}
             </Text>,
           )
         }

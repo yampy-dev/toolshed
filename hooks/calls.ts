@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
 import type { CallStatus, ShedCall } from '../types'
-import { cutAtHunk } from './common'
+import { fitDiff } from './common'
 import { recordTouch } from './files'
 import { summarize } from './labels'
 
@@ -14,7 +14,10 @@ import { summarize } from './labels'
 // (whatever shape that tool returns) becomes a ShedCall here, with a preview,
 // folded output or a diff, so nothing downstream reads a tool's own shapes.
 
-export const MAX_DIFF_LINES = 400
+/** A tool call's diff, as stored and drawn: by lines, total characters (like
+ *  `MAX_FULL_CHARS` for output) and per-line length (a minified file can be
+ *  one megabyte-long line). */
+const DIFF_LIMITS = { maxLines: 400, maxChars: 20_000, maxLineChars: 1_000 }
 const MAX_CALLS = 300
 const PREVIEW_LINES = 4
 const MAX_PREVIEW_CHARS = 300
@@ -133,7 +136,7 @@ function diffOf(tool: string, result: unknown): ShedCall['diff'] {
       out.push(line)
     }
   }
-  const { lines, isCut } = cutAtHunk(out, MAX_DIFF_LINES)
+  const { lines, isCut } = fitDiff(out, DIFF_LIMITS)
 
   return { path, text: lines.join('\n'), adds, dels, isCut }
 }

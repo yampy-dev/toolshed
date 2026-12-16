@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { On } from 'claude-code'
 
 import type { ShedCall } from '../types'
-import { MAX_DIFF_LINES, readCalls } from './calls'
+import { readCalls } from './calls'
 import { jumpTo } from './common'
 import { askText, STATUS_COLOR, STATUS_MARK } from './labels'
 import { readVisible } from './sync'
@@ -161,7 +161,7 @@ export function registerPane(on: On): void {
               {call.diff && isOpen && (
                 <Box flexDirection="column" marginLeft={3}>
                   <Code source={call.diff.text} format="diff" path={call.diff.path} />
-                  {call.diff.isCut && <Text dimColor>… diff cut at {MAX_DIFF_LINES} lines</Text>}
+                  {call.diff.isCut && <Text dimColor>… diff cut to fit (too long to show in full)</Text>}
                 </Box>
               )}
               {isFoldable && isOpen && (

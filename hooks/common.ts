@@ -45,6 +45,38 @@ export function cutAtHunk(lines: string[], max: number): { lines: string[]; isCu
   return { lines: kept, isCut: true }
 }
 
+/** Limits for `fitDiff`. */
+export type DiffLimits = { maxLines: number; maxChars: number; maxLineChars: number }
+
+/**
+ * Fit diff lines to a size the panes can draw: by lines and by characters.
+ *
+ * A line cap alone isn't enough: one minified file can make a single diff
+ * line megabytes long, and a few long lines can fill a pane's text budget. So:
+ * 1. each line past `maxLineChars` is clipped with a visible `…` (it keeps its
+ *    `+`/`-`/space prefix, so it still parses and draws colored);
+ * 2. the lines are cut where the running total passes `maxChars` (or at
+ *    `maxLines`, whichever comes first), at a hunk boundary via `cutAtHunk`.
+ */
+export function fitDiff(lines: string[], limits: DiffLimits): { lines: string[]; isCut: boolean } {
+  let isClipped = false
+  const clipped = lines.map(line => {
+    if (line.length <= limits.maxLineChars || line.startsWith('@@')) return line
+    isClipped = true
+    return `${line.slice(0, limits.maxLineChars - 1)}…`
+  })
+
+  // How many lines fit the character budget (each also costs its newline).
+  let fit = 0
+  let used = 0
+  while (fit < clipped.length && used + clipped[fit]!.length + 1 <= limits.maxChars) used += clipped[fit++]!.length + 1
+  // Keep a header and at least one line, so a cut still parses.
+  const limit = Math.max(2, Math.min(limits.maxLines, fit))
+  const cut = cutAtHunk(clipped, limit)
+
+  return { lines: cut.lines, isCut: cut.isCut || isClipped }
+}
+
 /** A button handler that scrolls the chat to a tool call, or says why it can't. */
 export function jumpTo($: EngineInterface, id: string): () => Promise<void> {
   return async () => {
