@@ -30,14 +30,14 @@ function engine(on: any, results: unknown[], disk: (e: unknown) => string = defa
   on('fs.read', (_: unknown, e: unknown) => ({ value: disk(e) }))
 }
 
-/** Opens the Files tab on one edited file whose read fails, with or without the file still there. */
-async function unreadable($: any, on: any, isStillThere: boolean): Promise<string | undefined> {
+/** Opens the Files tab on one edited file whose read fails; `size` undefined: the file is gone. */
+async function unreadable($: any, on: any, size: number | undefined): Promise<string | undefined> {
   engine(on, [{ filePath: '/repo/big.ts', originalFile: 'one\n', structuredPatch: patch(['-one', '+ONE']) }], () => {
     throw new Error('read refused')
   })
   on('fs.stat', () => {
-    if (!isStillThere) throw new Error('ENOENT')
-    return { value: { kind: 'file', size: 5_000_000, mtimeMs: 0, isLink: false } }
+    if (size === undefined) throw new Error('ENOENT')
+    return { value: { kind: 'file', size, mtimeMs: 0, isLink: false } }
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.tool.call({ tool: 'Edit', file_path: '/repo/big.ts', old_string: 'one', new_string: 'ONE' })
@@ -49,12 +49,18 @@ async function unreadable($: any, on: any, isStillThere: boolean): Promise<strin
   return text
 }
 
-test('files: a file still there but too big to read is not called gone', async ($, on) => {
-  expect(await unreadable($, on, true)).toContain("is there but couldn't be read")
+test('files: a file still there but over the read limit says why', async ($, on) => {
+  expect(await unreadable($, on, 5_000_000)).toBe(
+    "The file is there but couldn't be read (reads over 4 MiB are refused), so there's no combined diff.",
+  )
+})
+
+test('files: a small file that fails to read does not blame its size', async ($, on) => {
+  expect(await unreadable($, on, 100)).toBe("The file is there but couldn't be read, so there's no combined diff.")
 })
 
 test('files: a file that is really gone says so', async ($, on) => {
-  expect(await unreadable($, on, false)).toBe('The file is gone from disk now.')
+  expect(await unreadable($, on, undefined)).toBe('The file is gone from disk now.')
 })
 
 const patch = (lines: string[], oldStart = 1, newStart = 1) => [
