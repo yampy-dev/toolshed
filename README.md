@@ -4,7 +4,7 @@
 
 A Claude Code mod that moves tool calls out of the chat and into a side pane that scrolls along with it. The conversation stays readable, and every command, file edit and search is still one glance away, in full.
 
-<!-- Screenshot or GIF: the chat on the left with one-line tool rows, the Toolshed pane on the right following along. -->
+![Toolshed beside the chat: one-line tool rows on the left, each call in full in the pane on the right](docs/toolshed.png)
 
 ## What it does
 
@@ -15,6 +15,14 @@ A Claude Code mod that moves tool calls out of the chat and into a side pane tha
 - **A Files tab.** Every file the session changed, most recently touched first. Each one unfolds to a combined diff (the file as the session found it vs. the file now) and a list of its edits, each with `↗` back to that moment in the chat.
 
 Tool calls are quoted as they ran, shortened with a visible `…` when they're long, never reworded.
+
+A big edit unfolded in the pane, while the chat keeps to one line for it:
+
+![A 92-line edit unfolded as a diff in the Toolshed pane](docs/diff.png)
+
+The Files tab, with one file unfolded to its diff and its list of edits:
+
+![The Files tab: one file changed, its combined diff and the edits that made it](docs/files-tab.png)
 
 ## Install
 
