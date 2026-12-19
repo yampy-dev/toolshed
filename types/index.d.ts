@@ -33,6 +33,21 @@ export type FileRecord = {
   isNew?: boolean
 }
 
+/** One step of a turn in the Thinking tab: a thought (text '' when none was
+ *  shown) or a tool call. */
+export type Step = { kind: 'thought'; text: string } | { kind: 'tool'; id: string; tool: string; label: string }
+
+/** One turn in the Thinking tab: the message that started it, and its steps in order. */
+export type Turn = {
+  /** Stable across reads: the turn's first step's identity. */
+  key: string
+  /** The message that started it, one line ('' for a continuation). */
+  prompt: string
+  /** When it started, or 0 when unknown (read back from older history). */
+  at: number
+  steps: Step[]
+}
+
 declare module 'claude-code' {
   interface PluginState {
     toolshed: {
@@ -51,6 +66,10 @@ declare module 'claude-code' {
       visible: string[]
       /** Tool-call ids whose details (the diff) are unfolded in the pane. */
       expanded: string[]
+      /** The Thinking tab's trail: each turn's thoughts and tool calls, in order. */
+      thinking: Shaped<Turn[]>
+      /** Thoughts unfolded in the Thinking tab, as `<turn key>#<step index>`. */
+      thinkingOpen: string[]
     }
   }
 }

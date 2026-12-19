@@ -84,13 +84,25 @@ export class ScrollSync {
 }
 
 /** From the clock: publish what changed, and scroll the pane to match. */
-export async function publishScroll($: EngineInterface, sync: ScrollSync, pane: string): Promise<void> {
+export async function publishScroll(
+  $: EngineInterface,
+  sync: ScrollSync,
+  pane: string,
+  thinkingPane?: string,
+): Promise<void> {
   const ids = sync.takeChanges()
   if (!ids) return
   await update($, visible, () => ids)
 
   const mainCalls = (await readCalls($)).filter(c => c.agentId === undefined)
   const target = sync.scrollTarget(mainCalls.map(c => c.id))
-  if (target?.kind === 'end') void $.ui.scroll({ in: pane, to: 'end' })
-  else if (target?.kind === 'call') void $.ui.scroll({ in: pane, to: { key: `call-${target.id}` }, block: 'start' })
+  if (target?.kind === 'end') {
+    void $.ui.scroll({ in: pane, to: 'end' })
+    if (thinkingPane) void $.ui.scroll({ in: thinkingPane, to: 'end' })
+  } else if (target?.kind === 'call') {
+    void $.ui.scroll({ in: pane, to: { key: `call-${target.id}` }, block: 'start' })
+    // The Thinking tab draws the same call as a tool line; one that isn't
+    // there (a call with no turn read yet) just leaves the tab where it is.
+    if (thinkingPane) void $.ui.scroll({ in: thinkingPane, to: { key: `treveal-${target.id}` }, block: 'center' }).catch(() => undefined)
+  }
 }
