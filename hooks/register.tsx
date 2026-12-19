@@ -36,9 +36,13 @@ export const register: Register = on => {
       name: 'toolshed',
       description: 'Open the Toolshed pane (tool calls beside the chat)',
     })
-    void $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
-    void $.ui.open({ id: THINKING_PANE, title: 'Thinking', columns: 64 })
-    void $.ui.open({ id: FILES_PANE, title: 'Files', columns: 64 })
+    // One after another, Toolshed last: the tab opened last is the one shown.
+    // Not awaited, so the session's start doesn't wait on them.
+    void (async () => {
+      await $.ui.open({ id: FILES_PANE, title: 'Files', columns: 64 })
+      await $.ui.open({ id: THINKING_PANE, title: 'Thinking', columns: 64 })
+      await $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
+    })().catch(() => undefined)
     // A failed tick is dropped: the next scroll reports the rows again.
     $.clock.every(SYNC_MS, () =>
       publishScroll($, sync, PANE, id => void scrollThinkingTo($, id)).catch(() => undefined),
@@ -50,6 +54,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'toolshed' }, async $ => {
+    // Toolshed last, so it's the tab shown (as at the session's start).
     await $.ui.open({ id: FILES_PANE, title: 'Files', columns: 64 })
     await $.ui.open({ id: THINKING_PANE, title: 'Thinking', columns: 64 })
     await $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
