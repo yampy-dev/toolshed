@@ -4,7 +4,7 @@ import { registerCalls } from './calls'
 import { FILES_PANE, registerFiles } from './files'
 import { PANE, registerPane } from './pane'
 import { publishScroll, ScrollSync } from './sync'
-import { backfillThinking, registerThinking, THINKING_PANE } from './thinking'
+import { backfillThinking, registerThinking, scrollThinkingTo, THINKING_PANE } from './thinking'
 import { registerTranscript } from './transcript'
 
 // Toolshed: the conversation stays in the transcript, the tools go in the shed.
@@ -40,7 +40,9 @@ export const register: Register = on => {
     void $.ui.open({ id: THINKING_PANE, title: 'Thinking', columns: 64 })
     void $.ui.open({ id: FILES_PANE, title: 'Files', columns: 64 })
     // A failed tick is dropped: the next scroll reports the rows again.
-    $.clock.every(SYNC_MS, () => publishScroll($, sync, PANE, THINKING_PANE).catch(() => undefined))
+    $.clock.every(SYNC_MS, () =>
+      publishScroll($, sync, PANE, id => void scrollThinkingTo($, id)).catch(() => undefined),
+    )
 
     // Not awaited: reading history back shouldn't hold up the session's start.
     void backfillThinking($)

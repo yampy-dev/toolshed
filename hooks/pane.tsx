@@ -53,11 +53,27 @@ export async function revealCall($: EngineInterface, id: string): Promise<void> 
   if (call.diff || call.full) await update($, expanded, ids => (ids.includes(id) ? ids : [...ids, id]))
   focusId = id
   focusSeen = [...(await readVisible($))].sort().join(' ')
-  await $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
+  await showPane($)
   $.clock.after(REVEAL_SCROLL_MS, () => {
     // A failed scroll leaves the pane where it is: the call is still unfolded.
     void $.ui.scroll({ in: PANE, to: { key: `call-${id}` }, block: 'start' }).catch(() => undefined)
   })
+}
+
+/**
+ * Bring the Toolshed tab to the front. Opening a pane that's already open
+ * only retitles it, so: ask for focus, which raises the pane when the prompt
+ * can give the keys; failing that, close it and open it again, which shows
+ * it (it may move to the end of the tab row). A press is the person's own
+ * input, so the reopen is placed at any width.
+ */
+async function showPane($: EngineInterface): Promise<void> {
+  const args = { id: PANE, title: 'Toolshed', columns: 64 }
+  await $.ui.open({ ...args, focus: true })
+  const isShown = (await $.ui.panes()).some(p => p.id === PANE && p.isShown)
+  if (isShown) return
+  await $.ui.close({ id: PANE }).catch(() => undefined)
+  await $.ui.open(args)
 }
 
 /** Where the window should sit: undefined to follow the newest call. */

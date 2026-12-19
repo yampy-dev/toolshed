@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Turn } from '../types'
 import type { ApiLike } from '../hooks/trail'
-import { firstSentence, mergeTurns, parseTurns, promptText, squeeze } from '../hooks/trail'
+import { callsLine, countsLine, firstSentence, mergeTurns, parseTurns, promptText, trailItems } from '../hooks/trail'
 
 const user = (text: string): ApiLike => ({ role: 'user', content: [{ type: 'text', text }] })
 const results = (...ids: string[]): ApiLike => ({
@@ -76,12 +76,35 @@ test('trail: first sentence for the folded line', () => {
   expect(firstSentence('x'.repeat(200)).line.length).toBe(90)
 })
 
-test('trail: a run of empty thoughts draws as one marker', () => {
-  const steps = squeeze([
-    { kind: 'thought', text: '' },
+test('trail: empty thoughts are left out, and calls between thoughts group', () => {
+  const items = trailItems([
     { kind: 'thought', text: '' },
     { kind: 'tool', id: 't1', tool: 'Bash', label: 'ls' },
     { kind: 'thought', text: '' },
+    { kind: 'tool', id: 't2', tool: 'Grep', label: 'x' },
+    { kind: 'thought', text: 'Found it.' },
+    { kind: 'tool', id: 't3', tool: 'Read', label: 'a' },
   ])
-  expect(steps.map(s => s.index)).toEqual([0, 2, 3])
+  expect(items.map(i => (i.kind === 'thought' ? i.text : i.calls.map(c => c.id).join('+')))).toEqual([
+    't1+t2',
+    'Found it.',
+    't3',
+  ])
+})
+
+test('trail: folded lines say what a group and a turn hold', () => {
+  expect(callsLine([{ tool: 'Bash' }, { tool: 'Grep' }, { tool: 'Grep' }])).toBe('3 calls: Bash, Grep ×2')
+  expect(callsLine([{ tool: 'Read' }])).toBe('1 call: Read')
+  expect(countsLine([{ kind: 'thought', text: '' }, { kind: 'tool', id: 't', tool: 'Bash', label: '' }])).toBe(
+    'no thinking, 1 call',
+  )
+  expect(countsLine([{ kind: 'thought', text: 'a' }, { kind: 'thought', text: 'b' }])).toBe('2 thoughts')
+})
+
+test("trail: a shell call's own description is its label", () => {
+  const [turn] = parseTurns([
+    user('Go'),
+    assistant(tool('t1', 'Bash', { command: 'bun test --bail', description: 'Run the tests' }), tool('t2', 'Bash')),
+  ])
+  expect(turn!.steps.map(s => (s.kind === 'tool' ? s.label : ''))).toEqual(['Run the tests', 'ls'])
 })
