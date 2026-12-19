@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { On } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
 
 import type { ShedCall } from '../types'
 import { readCalls } from './calls'
@@ -29,8 +29,43 @@ const expanded = atom({ plugin: 'toolshed', key: 'expanded' } as const, [] as st
  */
 let lastAnchorId: string | undefined
 
+/**
+ * A call opened from another tab (the Thinking tab's 🔧), which the window
+ * holds on until the chat scrolls: the call may be older than the window
+ * would otherwise draw. `focusSeen` is the chat's on-screen set at the time.
+ */
+let focusId: string | undefined
+let focusSeen = ''
+
+/** Pause after showing the pane before scrolling it, so the call is drawn first. */
+const REVEAL_SCROLL_MS = 150
+
+/**
+ * Show one call in the Toolshed tab: unfolded, inside the drawn window, and
+ * scrolled to. For the Thinking tab's tool lines.
+ */
+export async function revealCall($: EngineInterface, id: string): Promise<void> {
+  const call = (await readCalls($)).find(c => c.id === id)
+  if (!call) {
+    $.ui.toast("Toolshed: that call isn't in the Toolshed anymore (it keeps the newest 300). ↗ still finds it in the chat.")
+    return
+  }
+  if (call.diff || call.full) await update($, expanded, ids => (ids.includes(id) ? ids : [...ids, id]))
+  focusId = id
+  focusSeen = [...(await readVisible($))].sort().join(' ')
+  await $.ui.open({ id: PANE, title: 'Toolshed', columns: 64 })
+  $.clock.after(REVEAL_SCROLL_MS, () => {
+    // A failed scroll leaves the pane where it is: the call is still unfolded.
+    void $.ui.scroll({ in: PANE, to: { key: `call-${id}` }, block: 'start' }).catch(() => undefined)
+  })
+}
+
 /** Where the window should sit: undefined to follow the newest call. */
 function anchorFor(list: readonly ShedCall[], shown: ReadonlySet<string>): string | undefined {
+  if (focusId !== undefined) {
+    if ([...shown].sort().join(' ') === focusSeen && list.some(c => c.id === focusId)) return focusId
+    focusId = undefined
+  }
   const newest = list[list.length - 1]
   if (newest && shown.has(newest.id)) return undefined
   const first = list.find(c => shown.has(c.id))
