@@ -175,3 +175,19 @@ test('a result block (diffs, output) is hidden from the chat, errors are not', a
   expect(await expanded.find({ type: 'Text', text: /engine result/ })).toBeDefined()
   await expanded.unmount()
 })
+
+test('the session opens the Toolshed tab last, so it is the one shown', async ($, on) => {
+  const opened: string[] = []
+  on('command.register', () => ({ value: { command: 'toolshed' } }))
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('clock.every', () => ({ value: {} }))
+  on('session.messages', () => ({ value: [] }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await new Promise(resolve => setTimeout(resolve, 20))
+  expect(opened).toEqual(['toolshed-files', 'toolshed-thinking', 'toolshed'])
+})
