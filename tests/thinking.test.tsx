@@ -96,7 +96,7 @@ test('thinking: a turn with no thinking starts folded, and opens on a press', as
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /run the tests/ }))?.text).toBe('▸ no thinking, 1 call · "run the tests"')
+  expect((await ui.find({ type: 'Text', text: /run the tests/ }))?.text).toBe('▸ no thinking shown, 1 call · "run the tests"')
   expect(await ui.find({ type: 'Text', text: /1 call: Bash/ })).toBeUndefined()
   const head = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('thead-'))
   await ui.press({ key: head!.key! })

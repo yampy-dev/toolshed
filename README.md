@@ -74,7 +74,7 @@ What the panes draw from is kept in the session's state, so the list survives a 
 
 - **Large changes skip the combined diff.** Past about 2,000 changed lines, the Files tab says so instead of drawing it, to keep it fast. Each edit's own diff still shows in the Toolshed pane.
 - **Calls kept:** the most recent 300; turns in the Thinking tab, the most recent 200.
-- **Thinking is what Claude Code keeps.** That's often a summary of the reasoning, and often nothing at all: the full reasoning isn't shown to the client. A turn's header says "no thinking" when it had none. For more, ask Claude: that's what `[💬 ask about this]` is for.
+- **Thinking is what Claude Code keeps.** That's often a summary of the reasoning, and often nothing at all: the full reasoning isn't shown to the client. A turn whose thinking came back empty says "no thinking shown" in its header: it usually did think, but the text isn't visible. For more, ask Claude: that's what `[💬 ask about this]` is for.
 - **Thinking arrives per turn.** The tab reads the history once a turn ends, rather than tapping the live stream (which would put the mod in the path of every reply as it's written).
 - **Editing Toolshed itself:** while you edit the mod's own files, those edits show in the chat with their full diffs, because the mod is paused until it reloads. Anyone just using it never sees this.
 - Built and tested in the terminal.

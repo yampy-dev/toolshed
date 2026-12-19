@@ -96,7 +96,7 @@ test('trail: folded lines say what a group and a turn hold', () => {
   expect(callsLine([{ tool: 'Bash' }, { tool: 'Grep' }, { tool: 'Grep' }])).toBe('3 calls: Bash, Grep ×2')
   expect(callsLine([{ tool: 'Read' }])).toBe('1 call: Read')
   expect(countsLine([{ kind: 'thought', text: '' }, { kind: 'tool', id: 't', tool: 'Bash', label: '' }])).toBe(
-    'no thinking, 1 call',
+    'no thinking shown, 1 call',
   )
   expect(countsLine([{ kind: 'thought', text: 'a' }, { kind: 'thought', text: 'b' }])).toBe('2 thoughts')
 })

@@ -17,7 +17,7 @@ import { pickWindow } from './window'
 // tab is the full log of calls).
 //
 // - Each turn has a header: its time, how many thoughts and calls it had
-//   ("no thinking" when none), and the start of the message. A turn with
+//   ("no thinking shown" when none), and the start of the message. A turn with
 //   thinking starts open; one without starts folded to its header.
 // - A thought is a bright line, its first sentence; it unfolds to the full
 //   text and 💬 ask.

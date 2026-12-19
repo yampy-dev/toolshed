@@ -7,7 +7,7 @@ import { oneLine, summarize } from './labels'
 // What's there is what ctrl+o shows: often a summary of the reasoning, and
 // often nothing (a thinking block kept sealed, its text empty). The trail
 // shows that honestly but quietly: an empty block isn't drawn, and a turn's
-// header says how many thoughts it had ("no thinking" when none).
+// header says how many thoughts it had ("no thinking shown" when none came back readable; the turn usually did think).
 //
 // Kept free of drawing and of `$`, so it's tested on its own. (Step and Turn
 // are in types/index.d.ts, with the rest of the stored shapes.)
@@ -195,10 +195,10 @@ export function callsLine(calls: readonly { tool: string }[]): string {
   return `${calls.length} ${calls.length === 1 ? 'call' : 'calls'}: ${names}`
 }
 
-/** A turn's header facts: "2 thoughts, 4 calls" or "no thinking, 9 calls". */
+/** A turn's header facts: "2 thoughts, 4 calls" or "no thinking shown, 9 calls". */
 export function countsLine(steps: readonly Step[]): string {
   const { thoughts, calls } = turnCounts(steps)
-  const t = thoughts === 0 ? 'no thinking' : `${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}`
+  const t = thoughts === 0 ? 'no thinking shown' : `${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}`
 
   return calls === 0 ? t : `${t}, ${calls} ${calls === 1 ? 'call' : 'calls'}`
 }
