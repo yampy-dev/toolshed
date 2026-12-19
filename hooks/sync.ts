@@ -97,8 +97,10 @@ export async function publishScroll(
   const mainCalls = (await readCalls($)).filter(c => c.agentId === undefined)
   const target = sync.scrollTarget(mainCalls.map(c => c.id))
   if (target?.kind === 'end') {
+    // Not the Thinking tab: it gains nothing mid-turn (it's read once a turn
+    // ends), and a tool call mustn't pull it away from a thought being read.
+    // It moves to its end as a turn lands instead (thinking.tsx).
     void $.ui.scroll({ in: pane, to: 'end' })
-    if (thinkingPane) void $.ui.scroll({ in: thinkingPane, to: 'end' })
   } else if (target?.kind === 'call') {
     void $.ui.scroll({ in: pane, to: { key: `call-${target.id}` }, block: 'start' })
     // The Thinking tab draws the same call as a tool line; one that isn't

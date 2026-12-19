@@ -68,7 +68,11 @@ export function registerThinking(on: On): void {
   on('turn.complete', async ($, e, next) => {
     const out = await next(e)
     // The main loop's turns only: a subagent's thinking isn't in the chat either.
-    if (e.agentId === undefined) await syncTrail($, turnStartedAt || Date.now()).catch(() => undefined)
+    if (e.agentId === undefined) {
+      await syncTrail($, turnStartedAt || Date.now()).catch(() => undefined)
+      // The new turn is at the end: show it. Once per turn, not per tool call.
+      void $.ui.scroll({ in: THINKING_PANE, to: 'end' }).catch(() => undefined)
+    }
     return out
   })
 
@@ -148,14 +152,6 @@ export function registerThinking(on: On): void {
       const key = `${turn.key}#${i}`
       const isOpen = open.has(key)
       const { line, isWhole } = firstSentence(step.text)
-      if (isWhole) {
-        return (
-          <Box key={`tstep-${turn.key}-${i}`} flexDirection="column">
-            <Text>{`  ${line}`}</Text>
-          </Box>
-        )
-      }
-
       return (
         <Box key={`tstep-${turn.key}-${i}`} flexDirection="column">
           <Button key={`ttoggle-${key}`} plain onPress={toggle(key)}>
@@ -166,7 +162,8 @@ export function registerThinking(on: On): void {
           </Button>
           {isOpen && (
             <Box flexDirection="column" marginLeft={2}>
-              <Text>{step.text}</Text>
+              {/* A one-sentence thought is all on its folded line: unfolding adds only ask. */}
+              {!isWhole && <Text>{step.text}</Text>}
               <Button key={`task-${key}`} plain onPress={ask(turn, step.text)}>
                 <Text color="cyan">[💬 ask about this]</Text>
               </Button>

@@ -42,9 +42,9 @@ export const register: Register = on => {
     // A failed tick is dropped: the next scroll reports the rows again.
     $.clock.every(SYNC_MS, () => publishScroll($, sync, PANE, THINKING_PANE).catch(() => undefined))
 
-    const out = await next(e)
-    await backfillThinking($)
-    return out
+    // Not awaited: reading history back shouldn't hold up the session's start.
+    void backfillThinking($)
+    return next(e)
   })
 
   on('command.run', { command: 'toolshed' }, async $ => {

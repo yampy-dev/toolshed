@@ -116,3 +116,31 @@ test('thinking: before any turn, the tab says where thinking will come from', as
   expect((await ui.find({ type: 'Text', text: /No thinking yet/ }))?.text).toContain('ctrl+o')
   await ui.unmount()
 })
+
+test('thinking: a one-sentence thought can still be asked about', async ($, on) => {
+  const fills: string[] = []
+  engine(on, {
+    fills,
+    history: [
+      { role: 'user', content: [{ type: 'text', text: 'Is this vendor real?' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'The vendor is a shell company.', signature: 's9' },
+          { type: 'tool_use', id: 't9', name: 'Bash', input: { command: 'whois example.com' } },
+        ],
+      },
+    ],
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
+  const toggle = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('ttoggle-'))
+  await ui.press({ key: toggle!.key! })
+  const ask = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('task-'))
+  await ui.press({ key: ask!.key! })
+  expect(fills[0]).toBe('About your thinking ("The vendor is a shell company."): ')
+  // Its text isn't drawn twice.
+  expect((await ui.findAll({ type: 'Text', text: /^The vendor is a shell company\.$/ })).length).toBe(1)
+  await ui.unmount()
+})
