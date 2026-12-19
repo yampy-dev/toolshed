@@ -68,8 +68,10 @@ declare module 'claude-code' {
       expanded: string[]
       /** The Thinking tab's trail: each turn's thoughts and tool calls, in order. */
       thinking: Shaped<Turn[]>
-      /** Thoughts unfolded in the Thinking tab, as `<turn key>#<step index>`. */
+      /** Unfolded in the Thinking tab: thoughts (`<turn key>#<step index>`) and call groups (`calls:<first call id>`). */
       thinkingOpen: string[]
+      /** Turn keys the person flipped from their starting state (open with thinking, else folded). */
+      thinkingFlipped: string[]
     }
   }
 }

@@ -88,7 +88,7 @@ export async function publishScroll(
   $: EngineInterface,
   sync: ScrollSync,
   pane: string,
-  thinkingPane?: string,
+  onCall?: (id: string) => void,
 ): Promise<void> {
   const ids = sync.takeChanges()
   if (!ids) return
@@ -97,14 +97,13 @@ export async function publishScroll(
   const mainCalls = (await readCalls($)).filter(c => c.agentId === undefined)
   const target = sync.scrollTarget(mainCalls.map(c => c.id))
   if (target?.kind === 'end') {
-    // Not the Thinking tab: it gains nothing mid-turn (it's read once a turn
-    // ends), and a tool call mustn't pull it away from a thought being read.
-    // It moves to its end as a turn lands instead (thinking.tsx).
+    // Only this pane: the Thinking tab gains nothing mid-turn (it's read once
+    // a turn ends), and a tool call mustn't pull it away from a thought being
+    // read. It moves to its end as a turn lands instead (thinking.tsx).
     void $.ui.scroll({ in: pane, to: 'end' })
   } else if (target?.kind === 'call') {
     void $.ui.scroll({ in: pane, to: { key: `call-${target.id}` }, block: 'start' })
-    // The Thinking tab draws the same call as a tool line; one that isn't
-    // there (a call with no turn read yet) just leaves the tab where it is.
-    if (thinkingPane) void $.ui.scroll({ in: thinkingPane, to: { key: `treveal-${target.id}` }, block: 'center' }).catch(() => undefined)
+    // The person scrolled the chat back to this call: others follow (the Thinking tab).
+    onCall?.(target.id)
   }
 }

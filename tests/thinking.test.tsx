@@ -66,17 +66,41 @@ async function oneTurn($: any): Promise<void> {
   await $.turn.complete({ answer: 'All clear.', durationMs: 10, isAborted: false, turnId: 'u1', reason: 'answer' })
 }
 
-test('thinking: a turn shows its prompt, folded thoughts, tool lines and gaps', async ($, on) => {
+test('thinking: a turn with thinking starts open: bright thoughts, calls folded to one line', async ($, on) => {
   engine(on)
   await oneTurn($)
 
   const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /Check the March invoices/ }))?.text).toContain('──')
+  const head = (await ui.find({ type: 'Text', text: /Check the March invoices/ }))?.text
+  expect(head).toMatch(/^▾ \d+:\d\d[ap]m · 1 thought, 1 call · "Check the March invoices"$/)
   expect((await ui.find({ type: 'Text', text: /^Totals first\.$/ }))?.text).toBe('Totals first.')
-  // Folded: the rest of the thought isn't drawn yet.
+  // Folded: the rest of the thought isn't drawn yet, nor the calls one by one.
   expect(await ui.find({ type: 'Text', text: /one by one/ })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /^Bash$/ }))?.text).toBe('Bash')
-  expect((await ui.find({ type: 'Text', text: /no thinking shown/ }))?.text).toContain('no thinking shown')
+  expect((await ui.find({ type: 'Text', text: /1 call: Bash/ }))?.text).toBe('🔧 1 call: Bash ▸')
+  expect(await ui.find({ type: 'Button', key: 'treveal-t1' })).toBeUndefined()
+  // Empty thinking isn't drawn.
+  expect(await ui.find({ type: 'Text', text: /no thinking shown/ })).toBeUndefined()
+
+  await ui.press({ key: 'tgroup-calls:t1' })
+  expect(await ui.find({ type: 'Button', key: 'treveal-t1' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('thinking: a turn with no thinking starts folded, and opens on a press', async ($, on) => {
+  engine(on, {
+    history: [
+      { role: 'user', content: [{ type: 'text', text: 'run the tests' }] },
+      { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'q' }, { type: 'tool_use', id: 'r1', name: 'Bash', input: { command: 'bun test', description: 'Run the tests' } }] },
+    ],
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /run the tests/ }))?.text).toBe('▸ no thinking shown, 1 call · "run the tests"')
+  expect(await ui.find({ type: 'Text', text: /1 call: Bash/ })).toBeUndefined()
+  const head = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('thead-'))
+  await ui.press({ key: head!.key! })
+  expect((await ui.find({ type: 'Text', text: /1 call: Bash/ }))?.text).toBe('🔧 1 call: Bash ▸')
   await ui.unmount()
 })
 
@@ -96,17 +120,28 @@ test('thinking: a thought unfolds to its full text and can be asked about', asyn
   await ui.unmount()
 })
 
-test('thinking: 🔧 opens the call in the Toolshed tab', async ($, on) => {
-  const opens: unknown[] = []
-  engine(on, { opens })
-  await oneTurn($)
-  opens.length = 0
+for (const isRaised of [true, false]) {
+  test(`thinking: 🔧 brings the Toolshed tab forward (${isRaised ? 'raised by focus' : 'by reopening'})`, async ($, on) => {
+    const opens: unknown[] = []
+    const closes: unknown[] = []
+    engine(on, { opens })
+    on('ui.panes', () => ({ value: [{ id: 'toolshed', title: 'Toolshed', isShown: isRaised, isFocused: false, isPlaced: true }] }))
+    on('ui.close', (_: unknown, e: unknown) => {
+      closes.push(e)
+      return { value: undefined }
+    })
+    await oneTurn($)
+    opens.length = 0
 
-  const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
-  await ui.press({ key: 'treveal-t1' })
-  expect(opens).toEqual([expect.objectContaining({ id: 'toolshed' })])
-  await ui.unmount()
-})
+    const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
+    await ui.press({ key: 'tgroup-calls:t1' })
+    await ui.press({ key: 'treveal-t1' })
+    expect(opens[0]).toEqual(expect.objectContaining({ id: 'toolshed', focus: true }))
+    expect(closes.length).toBe(isRaised ? 0 : 1)
+    expect(opens.length).toBe(isRaised ? 1 : 2)
+    await ui.unmount()
+  })
+}
 
 test('thinking: before any turn, the tab says where thinking will come from', async ($, on) => {
   engine(on, { history: [] })
