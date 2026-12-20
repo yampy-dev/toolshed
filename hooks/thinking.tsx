@@ -1,32 +1,25 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import { readCalls } from './calls'
 import { clock, jumpTo } from './common'
-import { oneLine, STATUS_COLOR, STATUS_MARK } from './labels'
-import { revealCall } from './pane'
+import { oneLine } from './labels'
 import { readVisible } from './sync'
 import type { Turn } from '../types'
-import type { ApiLike, TrailItem } from './trail'
-import { callsLine, countsLine, firstSentence, mergeTurns, parseTurns, trailItems, turnCounts } from './trail'
+import type { ApiLike } from './trail'
+import { mergeTurns, parseTurns, previewOf, thoughtsOf } from './trail'
 import { pickWindow } from './window'
 
 // The Thinking tab: Claude's thinking as ctrl+o shows it, without the ctrl+o
-// back-and-forth. The thoughts are the point; tool calls are the thread
-// between them, so the trail reads "thought this, so ran that" (the Toolshed
-// tab is the full log of calls).
+// back-and-forth. Just the thinking: it looks like the Toolshed tab, with
+// thoughts where the calls would be (the calls are one tab over).
 //
-// - Each turn has a header: its time, how many thoughts and calls it had
-//   ("no thinking shown" when none), and the start of the message. A turn with
-//   thinking starts open; one without starts folded to its header.
-// - A thought is a bright line, its first sentence; it unfolds to the full
-//   text and 💬 ask.
-// - The calls between two thoughts are one dim line ("3 calls: Bash, Grep
-//   ×2") that unfolds to a line per call: 🔧 opens it in the Toolshed tab,
-//   ↗ jumps to it in the chat.
-//
-// Nothing opens or closes on its own: a turn's starting state comes from
-// what's in it, set as it arrives, and after that it's the person's.
+// - Each turn starts with a thin divider: the message and its time. A turn
+//   whose thinking all came back empty says "no thinking shown" under it.
+// - Each thought is an entry like a call's: a header, a short preview, and a
+//   click to unfold the full text and 💬 ask. ↗ jumps the chat to the tool
+//   call nearest the thought (a thought has no chat row of its own).
+// - Nothing opens or closes on its own; [expand all] / [collapse all] at the
+//   bottom, like the Toolshed tab.
 //
 // It's read after each turn from the conversation history (never from the
 // live stream, so it can't get in the way of a reply as it's written), and
@@ -43,11 +36,8 @@ const LINE_OVERHEAD = 40
 
 const turns = atom({ plugin: 'toolshed', key: 'thinking' } as const, [] as Turn[], { shape: 'thinking-1' })
 
-/** Unfolded thoughts (`<turn key>#<step index>`) and call groups (`calls:<first call id>`). */
+/** Unfolded thoughts, as `<turn key>#<step index>`. */
 const thinkingOpen = atom({ plugin: 'toolshed', key: 'thinkingOpen' } as const, [] as string[])
-
-/** Turns the person flipped from their starting state (open with thinking, else folded). */
-const thinkingFlipped = atom({ plugin: 'toolshed', key: 'thinkingFlipped' } as const, [] as string[])
 
 /** When the main loop's current turn started. Module memory: fine to lose on a reload. */
 let turnStartedAt = 0
@@ -70,33 +60,15 @@ export function backfillThinking($: EngineInterface): Promise<void> {
   return syncTrail($, 0).catch(() => undefined)
 }
 
-/** Whether a turn is open: its starting state, unless the person flipped it. */
-function isTurnOpen(turn: Turn, flipped: ReadonlySet<string>): boolean {
-  return (turnCounts(turn.steps).thoughts > 0) !== flipped.has(turn.key)
-}
-
-/** The key a call group is opened under: its first call's id. */
-function groupKey(item: Extract<TrailItem, { kind: 'calls' }>): string {
-  return `calls:${item.calls[0]!.id}`
-}
-
 /**
- * Scroll the Thinking tab to a call the chat shows: its own line when drawn,
- * else its folded group, else its turn's header. For the scroll sync.
+ * Scroll the Thinking tab to where the chat is: the thought nearest a call
+ * the chat shows, else that call's turn divider. For the scroll sync.
  */
 export async function scrollThinkingTo($: EngineInterface, callId: string): Promise<void> {
-  const list = await read($, turns)
-  const turn = list.find(t => t.steps.some(s => s.kind === 'tool' && s.id === callId))
+  const turn = (await read($, turns)).find(t => t.steps.some(s => s.kind === 'tool' && s.id === callId))
   if (!turn) return
-  const flipped = new Set(await read($, thinkingFlipped))
-  const open = new Set(await read($, thinkingOpen))
-  let key = `thead-${turn.key}`
-  if (isTurnOpen(turn, flipped)) {
-    const group = trailItems(turn.steps).find(
-      (i): i is Extract<TrailItem, { kind: 'calls' }> => i.kind === 'calls' && i.calls.some(c => c.id === callId),
-    )
-    if (group) key = open.has(groupKey(group)) ? `treveal-${callId}` : `tgroup-${groupKey(group)}`
-  }
+  const near = thoughtsOf(turn.steps).find(t => t.nearCall === callId)
+  const key = near ? `tthought-${turn.key}#${near.index}` : `tturn-${turn.key}`
   await $.ui.scroll({ in: THINKING_PANE, to: { key }, block: 'center' }).catch(() => undefined)
 }
 
@@ -124,9 +96,7 @@ export function registerThinking(on: On): void {
     }
     const list = await read($, turns)
     const open = new Set(await read($, thinkingOpen))
-    const flipped = new Set(await read($, thinkingFlipped))
     const shown = await readVisible($)
-    const status = new Map((await readCalls($)).map(c => [c.id, c.status]))
 
     if (list.length === 0) {
       return <Text dimColor>No thinking yet. It lands here after each turn, as ctrl+o would show it.</Text>
@@ -134,9 +104,6 @@ export function registerThinking(on: On): void {
 
     const toggle = (key: string) => () =>
       update($, thinkingOpen, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
-    const flip = (key: string) => () =>
-      update($, thinkingFlipped, keys => (keys.includes(key) ? keys.filter(k => k !== key) : [...keys, key]))
-    const reveal = (id: string) => () => revealCall($, id)
     const ask = (turn: Turn, text: string) => async () => {
       const when = turn.at ? ` at ${clock(turn.at)}` : ''
       const filled = await $.prompt.fill({
@@ -152,84 +119,29 @@ export function registerThinking(on: On): void {
       }
     }
 
+    // Every thought that has more than its preview: what expand all opens.
+    const foldable = list.flatMap(turn =>
+      thoughtsOf(turn.steps)
+        .filter(t => !previewOf(t.text).isWhole)
+        .map(t => `${turn.key}#${t.index}`),
+    )
+    const expandAll = () => update($, thinkingOpen, () => foldable)
+    const collapseAll = () => update($, thinkingOpen, () => [])
+
     // The window: turns that fit the text budget, around the chat's position
     // (the first turn with a tool call on screen) or the newest.
-    const costs = list.map(turn => {
-      let n = LINE_OVERHEAD + turn.prompt.length
-      if (!isTurnOpen(turn, flipped)) return n
-      for (const item of trailItems(turn.steps)) {
-        if (item.kind === 'thought') {
-          const isOpen = open.has(`${turn.key}#${item.index}`)
-          n += LINE_OVERHEAD + (isOpen ? item.text.length : Math.min(item.text.length, 90))
-        } else {
-          n += LINE_OVERHEAD * 2
-          if (open.has(groupKey(item))) for (const c of item.calls) n += LINE_OVERHEAD + c.tool.length + c.label.length
-        }
-      }
-      return n
-    })
+    const costs = list.map(turn =>
+      thoughtsOf(turn.steps).reduce((n, t) => {
+        const isOpen = open.has(`${turn.key}#${t.index}`)
+        return n + LINE_OVERHEAD * 2 + (isOpen ? t.text.length : Math.min(t.text.length, 160))
+      }, LINE_OVERHEAD + turn.prompt.length),
+    )
     const newest = list[list.length - 1]!
     const isAtEnd = newest.steps.some(s => s.kind === 'tool' && shown.has(s.id))
     const anchor = isAtEnd ? -1 : list.findIndex(t => t.steps.some(s => s.kind === 'tool' && shown.has(s.id)))
     const win = pickWindow(costs, anchor >= 0 ? anchor : undefined)
     const plural = (n: number) => `${n} ${n === 1 ? 'turn' : 'turns'}`
-
-    const drawThought = (turn: Turn, item: Extract<TrailItem, { kind: 'thought' }>) => {
-      const key = `${turn.key}#${item.index}`
-      const isOpen = open.has(key)
-      const { line, isWhole } = firstSentence(item.text)
-
-      return (
-        <Box key={`tthought-${key}`} flexDirection="column">
-          <Button key={`ttoggle-${key}`} plain onPress={toggle(key)}>
-            <Text wrap="truncate">
-              <Text dimColor>{isOpen ? '▾ ' : '▸ '}</Text>
-              <Text bold>{line}</Text>
-            </Text>
-          </Button>
-          {isOpen && (
-            <Box flexDirection="column" marginLeft={2}>
-              {/* A one-sentence thought is all on its folded line: unfolding adds only ask. */}
-              {!isWhole && <Text>{item.text}</Text>}
-              <Button key={`task-${key}`} plain onPress={ask(turn, item.text)}>
-                <Text color="cyan">[💬 ask about this]</Text>
-              </Button>
-            </Box>
-          )}
-        </Box>
-      )
-    }
-
-    const drawCalls = (item: Extract<TrailItem, { kind: 'calls' }>) => {
-      const key = groupKey(item)
-      const isOpen = open.has(key)
-
-      return (
-        <Box key={`tcalls-${key}`} flexDirection="column" marginLeft={2}>
-          <Button key={`tgroup-${key}`} plain dimColor onPress={toggle(key)}>
-            <Text wrap="truncate">{`🔧 ${callsLine(item.calls)} ${isOpen ? '▾' : '▸'}`}</Text>
-          </Button>
-          {isOpen &&
-            item.calls.map(call => {
-              const mark = status.get(call.id)
-              return (
-                <Box key={`tcall-${call.id}`} flexDirection="row" marginLeft={3}>
-                  <Button key={`treveal-${call.id}`} plain onPress={reveal(call.id)}>
-                    <Text wrap="truncate">
-                      {mark && <Text color={STATUS_COLOR[mark]}>{`${STATUS_MARK[mark]} `}</Text>}
-                      <Text dimColor>{call.tool}</Text>
-                      <Text dimColor>{call.label ? `  ${call.label}` : ''}</Text>
-                    </Text>
-                  </Button>
-                  <Button key={`tjump-${call.id}`} plain dimColor onPress={jumpTo($, call.id)}>
-                    <Text>  ↗</Text>
-                  </Button>
-                </Box>
-              )
-            })}
-        </Box>
-      )
-    }
+    const thoughtCount = list.reduce((n, turn) => n + thoughtsOf(turn.steps).length, 0)
 
     return (
       <Box flexDirection="column">
@@ -242,25 +154,76 @@ export function registerThinking(on: On): void {
           </Box>
         )}
         {list.slice(win.start, win.end).map(turn => {
-          const isOpen = isTurnOpen(turn, flipped)
-          const facts = [turn.at ? clock(turn.at) : undefined, countsLine(turn.steps)].filter(Boolean).join(' · ')
+          const thoughts = thoughtsOf(turn.steps)
           const said = turn.prompt ? `"${oneLine(turn.prompt, 60)}"` : '(continued)'
 
           return (
-            <Box key={`turn-${turn.key}`} flexDirection="column" marginBottom={1}>
-              <Button key={`thead-${turn.key}`} plain onPress={flip(turn.key)}>
-                <Text wrap="truncate" color="cyan">
-                  {`${isOpen ? '▾' : '▸'} ${facts} · ${said}`}
-                </Text>
-              </Button>
-              {isOpen &&
-                trailItems(turn.steps).map(item => (item.kind === 'thought' ? drawThought(turn, item) : drawCalls(item)))}
+            <Box key={`tturn-${turn.key}`} flexDirection="column" marginBottom={1}>
+              <Text wrap="truncate" color="cyan">
+                {`── ${said}${turn.at ? `  ${clock(turn.at)}` : ''}`}
+              </Text>
+              {thoughts.length === 0 && <Text dimColor>{'   (no thinking shown this turn)'}</Text>}
+              {thoughts.map(t => {
+                const key = `${turn.key}#${t.index}`
+                const isOpen = open.has(key)
+                const preview = previewOf(t.text)
+                const header = (
+                  <Text>
+                    <Text color="magenta">{' ◆ '}</Text>
+                    <Text bold>Thought</Text>
+                    {t.of > 1 && <Text dimColor>{` ${t.n}/${t.of}`}</Text>}
+                    {!preview.isWhole && <Text dimColor>{`  ${isOpen ? '▾' : '▸'}`}</Text>}
+                  </Text>
+                )
+
+                return (
+                  <Box key={`tthought-${key}`} flexDirection="column" marginTop={1}>
+                    <Box flexDirection="row">
+                      {preview.isWhole ? (
+                        header
+                      ) : (
+                        <Button key={`ttoggle-${key}`} plain onPress={toggle(key)}>
+                          {header}
+                        </Button>
+                      )}
+                      {t.nearCall && (
+                        <Button key={`tjump-${key}`} plain dimColor onPress={jumpTo($, t.nearCall)}>
+                          <Text>  ↗</Text>
+                        </Button>
+                      )}
+                    </Box>
+                    <Box marginLeft={3} flexDirection="column">
+                      <Text>{isOpen ? t.text : preview.text}</Text>
+                      {(isOpen || preview.isWhole) && (
+                        <Button key={`task-${key}`} plain onPress={ask(turn, t.text)}>
+                          <Text color="cyan">[💬 ask about this]</Text>
+                        </Button>
+                      )}
+                    </Box>
+                  </Box>
+                )
+              })}
             </Box>
           )
         })}
         {win.end < list.length && (
-          <Text dimColor>{`… ${plural(list.length - win.end)} newer. Scroll the chat down to bring them back.`}</Text>
+          <Box marginBottom={1}>
+            <Text dimColor>{`… ${plural(list.length - win.end)} newer. Scroll the chat down to bring them back.`}</Text>
+          </Box>
         )}
+        <Box flexDirection="row">
+          <Text dimColor>{`${thoughtCount} thought${thoughtCount === 1 ? '' : 's'}  `}</Text>
+          {foldable.length > 0 && (
+            <Button key="texpand-all" plain dimColor onPress={expandAll}>
+              <Text>[expand all]</Text>
+            </Button>
+          )}
+          {open.size > 0 && (
+            <Button key="tcollapse-all" plain dimColor onPress={collapseAll}>
+              <Text> [collapse all]</Text>
+            </Button>
+          )}
+        </Box>
       </Box>
     )
   })

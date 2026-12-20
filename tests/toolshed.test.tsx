@@ -184,10 +184,11 @@ test('the session opens the Toolshed tab last, so it is the one shown', async ($
     return { value: { isPlaced: true } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
-  on('clock.every', () => ({ value: {} }))
+  on('clock.every', () => ({ value: undefined }))
   on('session.messages', () => ({ value: [] }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await new Promise(resolve => setTimeout(resolve, 20))
+  // The opens run after the start resolves, one after another: let them land.
+  for (let i = 0; i < 100 && opened.length < 3; i++) await Promise.resolve()
   expect(opened).toEqual(['toolshed-files', 'toolshed-thinking', 'toolshed'])
 })

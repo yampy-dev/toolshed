@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { Turn } from '../types'
 import type { ApiLike } from '../hooks/trail'
-import { callsLine, countsLine, firstSentence, mergeTurns, parseTurns, promptText, trailItems } from '../hooks/trail'
+import { mergeTurns, parseTurns, previewOf, promptText, thoughtsOf } from '../hooks/trail'
 
 const user = (text: string): ApiLike => ({ role: 'user', content: [{ type: 'text', text }] })
 const results = (...ids: string[]): ApiLike => ({
@@ -70,35 +70,30 @@ test('trail: merging keeps times and never loses steps it saw', () => {
   expect(mergeTurns(fresh, [{ key: 'z', prompt: '', steps: [] }], 1, 2).map(t => t.key)).toEqual(['y', 'z'])
 })
 
-test('trail: first sentence for the folded line', () => {
-  expect(firstSentence('**Checking totals.** Then the vendors.')).toEqual({ line: 'Checking totals.', isWhole: false })
-  expect(firstSentence('Just one thought')).toEqual({ line: 'Just one thought', isWhole: true })
-  expect(firstSentence('x'.repeat(200)).line.length).toBe(90)
-})
-
-test('trail: empty thoughts are left out, and calls between thoughts group', () => {
-  const items = trailItems([
+test('trail: thoughts with text, numbered, each with the call nearest it', () => {
+  const thoughts = thoughtsOf([
     { kind: 'thought', text: '' },
+    { kind: 'thought', text: 'First.' },
     { kind: 'tool', id: 't1', tool: 'Bash', label: 'ls' },
-    { kind: 'thought', text: '' },
-    { kind: 'tool', id: 't2', tool: 'Grep', label: 'x' },
-    { kind: 'thought', text: 'Found it.' },
-    { kind: 'tool', id: 't3', tool: 'Read', label: 'a' },
+    { kind: 'thought', text: 'Second.' },
+    { kind: 'tool', id: 't2', tool: 'Read', label: 'a' },
+    { kind: 'thought', text: 'Last, after every call.' },
   ])
-  expect(items.map(i => (i.kind === 'thought' ? i.text : i.calls.map(c => c.id).join('+')))).toEqual([
-    't1+t2',
-    'Found it.',
-    't3',
+  expect(thoughts).toEqual([
+    { text: 'First.', index: 1, n: 1, of: 3, nearCall: 't1' },
+    { text: 'Second.', index: 3, n: 2, of: 3, nearCall: 't2' },
+    { text: 'Last, after every call.', index: 5, n: 3, of: 3, nearCall: 't2' },
   ])
+  // A turn with no calls: nothing to jump to.
+  expect(thoughtsOf([{ kind: 'thought', text: 'Alone.' }])[0]!.nearCall).toBeUndefined()
 })
 
-test('trail: folded lines say what a group and a turn hold', () => {
-  expect(callsLine([{ tool: 'Bash' }, { tool: 'Grep' }, { tool: 'Grep' }])).toBe('3 calls: Bash, Grep ×2')
-  expect(callsLine([{ tool: 'Read' }])).toBe('1 call: Read')
-  expect(countsLine([{ kind: 'thought', text: '' }, { kind: 'tool', id: 't', tool: 'Bash', label: '' }])).toBe(
-    'no thinking shown, 1 call',
-  )
-  expect(countsLine([{ kind: 'thought', text: 'a' }, { kind: 'thought', text: 'b' }])).toBe('2 thoughts')
+test('trail: a preview is about two lines, cut at a word', () => {
+  expect(previewOf('**Short.** Fine.')).toEqual({ text: 'Short. Fine.', isWhole: true })
+  const long = previewOf('word '.repeat(60))
+  expect(long.isWhole).toBe(false)
+  expect(long.text.endsWith('word…')).toBe(true)
+  expect(long.text.length).toBeLessThanOrEqual(160)
 })
 
 test("trail: a shell call's own description is its label", () => {

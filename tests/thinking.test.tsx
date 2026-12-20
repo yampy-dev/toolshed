@@ -66,82 +66,87 @@ async function oneTurn($: any): Promise<void> {
   await $.turn.complete({ answer: 'All clear.', durationMs: 10, isAborted: false, turnId: 'u1', reason: 'answer' })
 }
 
-test('thinking: a turn with thinking starts open: bright thoughts, calls folded to one line', async ($, on) => {
+const LONG =
+  'Two vendors share a bank account, which is the red flag. Acme Supply and A.S. Holdings both pay into the same ' +
+  'account, and neither is on the approved list, so I will pull every March payment to it next.'
+
+test('thinking: a turn shows its divider and each thought as an entry; no tool calls', async ($, on) => {
   engine(on)
   await oneTurn($)
 
   const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
-  const head = (await ui.find({ type: 'Text', text: /Check the March invoices/ }))?.text
-  expect(head).toMatch(/^▾ \d+:\d\d[ap]m · 1 thought, 1 call · "Check the March invoices"$/)
-  expect((await ui.find({ type: 'Text', text: /^Totals first\.$/ }))?.text).toBe('Totals first.')
-  // Folded: the rest of the thought isn't drawn yet, nor the calls one by one.
-  expect(await ui.find({ type: 'Text', text: /one by one/ })).toBeUndefined()
-  expect((await ui.find({ type: 'Text', text: /1 call: Bash/ }))?.text).toBe('🔧 1 call: Bash ▸')
-  expect(await ui.find({ type: 'Button', key: 'treveal-t1' })).toBeUndefined()
-  // Empty thinking isn't drawn.
+  expect((await ui.find({ type: 'Text', text: /Check the March invoices/ }))?.text).toMatch(
+    /^── "Check the March invoices"  \d+:\d\d[ap]m$/,
+  )
+  expect((await ui.find({ type: 'Text', text: /^ ◆ Thought/ }))?.text).toBe(' ◆ Thought')
+  expect((await ui.find({ type: 'Text', text: /one by one/ }))?.text).toBe('Totals first. Then the vendors, one by one.')
+  // No calls drawn, and an empty thought isn't drawn either.
+  expect(await ui.find({ type: 'Text', text: /Bash|git status|🔧/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /no thinking shown/ })).toBeUndefined()
-
-  await ui.press({ key: 'tgroup-calls:t1' })
-  expect(await ui.find({ type: 'Button', key: 'treveal-t1' })).toBeDefined()
+  // ↗ goes to the call nearest the thought.
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.key?.startsWith('tjump-'))).toBe(true)
   await ui.unmount()
 })
 
-test('thinking: a turn with no thinking starts folded, and opens on a press', async ($, on) => {
+test('thinking: a turn whose thinking came back empty says so under its divider', async ($, on) => {
   engine(on, {
     history: [
       { role: 'user', content: [{ type: 'text', text: 'run the tests' }] },
-      { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'q' }, { type: 'tool_use', id: 'r1', name: 'Bash', input: { command: 'bun test', description: 'Run the tests' } }] },
+      { role: 'assistant', content: [{ type: 'thinking', thinking: '', signature: 'q' }, { type: 'tool_use', id: 'r1', name: 'Bash', input: { command: 'bun test' } }] },
     ],
   })
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /run the tests/ }))?.text).toBe('▸ no thinking shown, 1 call · "run the tests"')
-  expect(await ui.find({ type: 'Text', text: /1 call: Bash/ })).toBeUndefined()
-  const head = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('thead-'))
-  await ui.press({ key: head!.key! })
-  expect((await ui.find({ type: 'Text', text: /1 call: Bash/ }))?.text).toBe('🔧 1 call: Bash ▸')
+  expect((await ui.find({ type: 'Text', text: /run the tests/ }))?.text).toBe('── "run the tests"')
+  expect((await ui.find({ type: 'Text', text: /no thinking shown/ }))?.text).toBe('   (no thinking shown this turn)')
+  expect((await ui.find({ type: 'Text', text: /^0 thoughts/ }))?.text).toBe('0 thoughts  ')
   await ui.unmount()
 })
 
-test('thinking: a thought unfolds to its full text and can be asked about', async ($, on) => {
+test('thinking: a long thought previews, unfolds to its full text, and can be asked about', async ($, on) => {
   const fills: string[] = []
-  engine(on, { fills })
-  await oneTurn($)
+  engine(on, {
+    fills,
+    history: [
+      { role: 'user', content: [{ type: 'text', text: 'Is this vendor real?' }] },
+      { role: 'assistant', content: [{ type: 'thinking', thinking: LONG, signature: 'L' }] },
+    ],
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 
   const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /red flag/ }))?.text).toMatch(/…$/)
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.key?.startsWith('task-'))).toBe(false)
+  // No calls in the turn: no ↗.
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.key?.startsWith('tjump-'))).toBe(false)
+
   const toggle = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('ttoggle-'))
   await ui.press({ key: toggle!.key! })
-  expect((await ui.find({ type: 'Text', text: /one by one/ }))?.text).toContain('Then the vendors')
-
+  expect((await ui.find({ type: 'Text', text: /red flag/ }))?.text).toBe(LONG)
   const ask = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('task-'))
   await ui.press({ key: ask!.key! })
-  expect(fills[0]).toMatch(/^About your thinking at \d+:\d\d[ap]m \("Totals first\. Then the vendors, one by one\."\): $/)
+  expect(fills[0]).toMatch(/^About your thinking \("Two vendors share a bank account.*…"\): $/)
   await ui.unmount()
 })
 
-for (const isRaised of [true, false]) {
-  test(`thinking: 🔧 brings the Toolshed tab forward (${isRaised ? 'raised by focus' : 'by reopening'})`, async ($, on) => {
-    const opens: unknown[] = []
-    const closes: unknown[] = []
-    engine(on, { opens })
-    on('ui.panes', () => ({ value: [{ id: 'toolshed', title: 'Toolshed', isShown: isRaised, isFocused: false, isPlaced: true }] }))
-    on('ui.close', (_: unknown, e: unknown) => {
-      closes.push(e)
-      return { value: undefined }
-    })
-    await oneTurn($)
-    opens.length = 0
-
-    const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
-    await ui.press({ key: 'tgroup-calls:t1' })
-    await ui.press({ key: 'treveal-t1' })
-    expect(opens[0]).toEqual(expect.objectContaining({ id: 'toolshed', focus: true }))
-    expect(closes.length).toBe(isRaised ? 0 : 1)
-    expect(opens.length).toBe(isRaised ? 1 : 2)
-    await ui.unmount()
+test('thinking: expand all and collapse all', async ($, on) => {
+  engine(on, {
+    history: [
+      { role: 'user', content: [{ type: 'text', text: 'Go' }] },
+      { role: 'assistant', content: [{ type: 'thinking', thinking: LONG, signature: 'L1' }, { type: 'thinking', thinking: `${LONG} Again.`, signature: 'L2' }] },
+    ],
   })
-}
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: / 1\/2$/ }))?.text).toBe(' 1/2')
+  await ui.press({ key: 'texpand-all' })
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('task-')).length).toBe(2)
+  await ui.press({ key: 'tcollapse-all' })
+  expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('task-')).length).toBe(0)
+  await ui.unmount()
+})
 
 test('thinking: before any turn, the tab says where thinking will come from', async ($, on) => {
   engine(on, { history: [] })
@@ -149,33 +154,5 @@ test('thinking: before any turn, the tab says where thinking will come from', as
 
   const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /No thinking yet/ }))?.text).toContain('ctrl+o')
-  await ui.unmount()
-})
-
-test('thinking: a one-sentence thought can still be asked about', async ($, on) => {
-  const fills: string[] = []
-  engine(on, {
-    fills,
-    history: [
-      { role: 'user', content: [{ type: 'text', text: 'Is this vendor real?' }] },
-      {
-        role: 'assistant',
-        content: [
-          { type: 'thinking', thinking: 'The vendor is a shell company.', signature: 's9' },
-          { type: 'tool_use', id: 't9', name: 'Bash', input: { command: 'whois example.com' } },
-        ],
-      },
-    ],
-  })
-  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-
-  const ui = await $.ui.mount({ ...THINKING, surface: 'terminal' })
-  const toggle = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('ttoggle-'))
-  await ui.press({ key: toggle!.key! })
-  const ask = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('task-'))
-  await ui.press({ key: ask!.key! })
-  expect(fills[0]).toBe('About your thinking ("The vendor is a shell company."): ')
-  // Its text isn't drawn twice.
-  expect((await ui.findAll({ type: 'Text', text: /^The vendor is a shell company\.$/ })).length).toBe(1)
   await ui.unmount()
 })
