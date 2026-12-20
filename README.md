@@ -49,9 +49,21 @@ Or load it from a folder, to work on it:
 
 In an interactive session, a mod loaded from a folder reloads by itself when its files change.
 
+### Get the side pane
+
+The pane sits **beside** the chat only in Claude Code's fullscreen layout. In the default layout it's drawn above the prompt instead. This is a Claude Code setting, not a terminal one, so it's the same in any terminal (iTerm2, Windows Terminal, and so on). Turn it on in your user `settings.json` (`~/.claude/settings.json`), alongside whatever else is there:
+
+```json
+{
+  "tui": "fullscreen"
+}
+```
+
+Then start a new session. The pane also needs room: a window at least 110 columns wide to dock beside the chat (`tput cols` shows yours). A wider window or a smaller font fixes a pane that stays above the prompt.
+
 ## Usage
 
-The Toolshed pane and its Thinking and Files tabs open on their own when a session starts in a wide terminal (about 144 columns, or 110 once you've had them open). In Claude Code's fullscreen layout (`"tui": "fullscreen"`) they dock beside the chat; otherwise they're drawn above the prompt. `/toolshed` opens them at any width. Switch tabs with a click, or Tab onto one and press Enter.
+The Toolshed pane and its Thinking and Files tabs open on their own when a session starts in a wide terminal (about 144 columns, or 110 once you've had them open). In the fullscreen layout they dock beside the chat; otherwise they're drawn above the prompt (see [Get the side pane](#get-the-side-pane)). `/toolshed` opens them at any width. Switch tabs with a click, or Tab onto one and press Enter.
 
 ## How it's built
 
