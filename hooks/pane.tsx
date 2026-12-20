@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import type { On } from 'claude-code'
 
 import type { ShedCall } from '../types'
 import { readCalls } from './calls'
@@ -29,59 +29,8 @@ const expanded = atom({ plugin: 'toolshed', key: 'expanded' } as const, [] as st
  */
 let lastAnchorId: string | undefined
 
-/**
- * A call opened from another tab (the Thinking tab's 🔧), which the window
- * holds on until the chat scrolls: the call may be older than the window
- * would otherwise draw. `focusSeen` is the chat's on-screen set at the time.
- */
-let focusId: string | undefined
-let focusSeen = ''
-
-/** Pause after showing the pane before scrolling it, so the call is drawn first. */
-const REVEAL_SCROLL_MS = 150
-
-/**
- * Show one call in the Toolshed tab: unfolded, inside the drawn window, and
- * scrolled to. For the Thinking tab's tool lines.
- */
-export async function revealCall($: EngineInterface, id: string): Promise<void> {
-  const call = (await readCalls($)).find(c => c.id === id)
-  if (!call) {
-    $.ui.toast("Toolshed: that call isn't in the Toolshed anymore (it keeps the newest 300). ↗ still finds it in the chat.")
-    return
-  }
-  if (call.diff || call.full) await update($, expanded, ids => (ids.includes(id) ? ids : [...ids, id]))
-  focusId = id
-  focusSeen = [...(await readVisible($))].sort().join(' ')
-  await showPane($)
-  $.clock.after(REVEAL_SCROLL_MS, () => {
-    // A failed scroll leaves the pane where it is: the call is still unfolded.
-    void $.ui.scroll({ in: PANE, to: { key: `call-${id}` }, block: 'start' }).catch(() => undefined)
-  })
-}
-
-/**
- * Bring the Toolshed tab to the front. Opening a pane that's already open
- * only retitles it, so: ask for focus, which raises the pane when the prompt
- * can give the keys; failing that, close it and open it again, which shows
- * it (it may move to the end of the tab row). A press is the person's own
- * input, so the reopen is placed at any width.
- */
-async function showPane($: EngineInterface): Promise<void> {
-  const args = { id: PANE, title: 'Toolshed', columns: 64 }
-  await $.ui.open({ ...args, focus: true })
-  const isShown = (await $.ui.panes()).some(p => p.id === PANE && p.isShown)
-  if (isShown) return
-  await $.ui.close({ id: PANE }).catch(() => undefined)
-  await $.ui.open(args)
-}
-
 /** Where the window should sit: undefined to follow the newest call. */
 function anchorFor(list: readonly ShedCall[], shown: ReadonlySet<string>): string | undefined {
-  if (focusId !== undefined) {
-    if ([...shown].sort().join(' ') === focusSeen && list.some(c => c.id === focusId)) return focusId
-    focusId = undefined
-  }
   const newest = list[list.length - 1]
   if (newest && shown.has(newest.id)) return undefined
   const first = list.find(c => shown.has(c.id))
